@@ -477,6 +477,98 @@ function foldGeoText(value) {
 }
 
 /**
+ * Equivalent country names / ISO codes (folded). Tesla and Nominatim often
+ * disagree on official English names (Czech Republic vs Czechia, etc.).
+ * Each group shares one canonical key (usually the ISO 3166-1 alpha-2 code).
+ */
+const COUNTRY_ALIAS_GROUPS = [
+  ['cz', 'czech republic', 'czechia', 'ceska republika', 'cesko'],
+  ['tr', 'turkey', 'turkiye', 'turkiye republic', 'republic of turkiye'],
+  ['nl', 'netherlands', 'the netherlands', 'holland', 'nederland'],
+  ['gb', 'uk', 'united kingdom', 'great britain', 'britain', 'england', 'scotland', 'wales'],
+  ['us', 'usa', 'united states', 'united states of america', 'america'],
+  ['ae', 'uae', 'united arab emirates'],
+  ['kr', 'south korea', 'korea', 'republic of korea'],
+  ['ru', 'russia', 'russian federation'],
+  ['vn', 'vietnam', 'viet nam'],
+  ['mk', 'north macedonia', 'macedonia'],
+  ['ci', "cote d'ivoire", 'ivory coast'],
+  ['cd', 'congo', 'democratic republic of the congo', 'drc'],
+  ['tw', 'taiwan', 'republic of china'],
+];
+
+const COUNTRY_ALIAS_TO_CANON = (() => {
+  const map = Object.create(null);
+  for (const group of COUNTRY_ALIAS_GROUPS) {
+    const canon = group[0];
+    for (const alias of group) {
+      map[foldGeoText(alias)] = canon;
+    }
+  }
+  return map;
+})();
+
+function countryCanonical(value) {
+  const folded = foldGeoText(value);
+  if (!folded) return null;
+  return COUNTRY_ALIAS_TO_CANON[folded] || null;
+}
+
+/** True when Tesla country and Nominatim country/code name the same place. */
+function countriesMatch(teslaCountry, addrCountry, addrCountryCode, displayFolded) {
+  const want = foldGeoText(teslaCountry);
+  if (!want) return true;
+
+  const wantCanon = countryCanonical(want);
+  const addrFold = foldGeoText(addrCountry);
+  const codeFold = foldGeoText(addrCountryCode);
+
+  if (addrFold && (addrFold === want || (wantCanon && countryCanonical(addrFold) === wantCanon))) {
+    return true;
+  }
+  if (codeFold && (codeFold === want || (wantCanon && countryCanonical(codeFold) === wantCanon))) {
+    return true;
+  }
+
+  const display = displayFolded || '';
+  if (display.includes(want)) return true;
+  if (wantCanon) {
+    for (const [alias, canon] of Object.entries(COUNTRY_ALIAS_TO_CANON)) {
+      if (canon === wantCanon && alias.length > 2 && display.includes(alias)) return true;
+    }
+  }
+  return false;
+}
+
+const ADDRESS_LOCALITY_KEYS = [
+  'village',
+  'town',
+  'city',
+  'municipality',
+  'hamlet',
+  'suburb',
+  'city_district',
+];
+
+function isChargingStationHit(hit) {
+  if (!hit || typeof hit !== 'object') return false;
+  if (hit.class === 'amenity' && hit.type === 'charging_station') return true;
+  const name = String(hit.name || '');
+  return /supercharger/i.test(name) || /\btesla\b/i.test(name);
+}
+
+function addressHasCity(addr, cityFold) {
+  if (!addr || !cityFold) return false;
+  for (const key of ADDRESS_LOCALITY_KEYS) {
+    const val = foldGeoText(addr[key]);
+    if (val && (val === cityFold || val.startsWith(`${cityFold} `) || val.includes(` ${cityFold}`))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Parse Tesla siteLocationName: "City, Country" or "City, Country - Suffix".
  */
 function parseTeslaSiteName(name) {
@@ -506,18 +598,17 @@ function scoreNominatimHit(hit, parsed) {
   const display = foldGeoText(hit.display_name);
   const hitName = foldGeoText(hit.name);
   const addr = hit.address && typeof hit.address === 'object' ? hit.address : {};
-  const addrCountry = foldGeoText(addr.country);
   const countryFold = foldGeoText(parsed.country);
   const cityFold = foldGeoText(parsed.city);
   const suffixFold = foldGeoText(parsed.suffix);
 
   if (countryFold) {
-    const countryOk = addrCountry === countryFold || display.includes(countryFold);
+    const countryOk = countriesMatch(parsed.country, addr.country, addr.country_code, display);
     if (!countryOk) return -1;
   }
 
   let score = 0;
-  const isCharger = hit.class === 'amenity' && hit.type === 'charging_station';
+  const isCharger = isChargingStationHit(hit);
   if (isCharger) score += 50;
 
   let strongCity = false;
@@ -531,6 +622,12 @@ function scoreNominatimHit(hit, parsed) {
       strongCity = true;
     } else if (display.startsWith(`${cityFold},`) || display.startsWith(`${cityFold} `)) {
       score += 25;
+      strongCity = true;
+    } else if (isCharger && (addressHasCity(addr, cityFold) || display.includes(cityFold))) {
+      // OSM often names the POI "Tesla Supercharger" and puts the locality only
+      // in address / display_name (e.g. Jamné). Treat that as a strong match for
+      // charging-station hits — still country-gated above.
+      score += 35;
       strongCity = true;
     } else if (display.includes(cityFold)) {
       // Weak: province/region often repeats the city name (e.g. Béjar in Salamanca province).
@@ -1251,6 +1348,10 @@ module.exports = {
   geocodeMissingSiteLocations,
   geocodeTeslaSiteName,
   parseTeslaSiteName,
+  scoreNominatimHit,
+  pickBestNominatimHit,
+  countriesMatch,
+  foldGeoText,
   refreshAccessToken,
   requiredEnv,
   sessionCityCountry,

@@ -2,6 +2,9 @@
   "name": "silent-wanderers",
   "private": true,
   "description": "Hugo site with Netlify Functions for Tesla Charge Stats",
+  "scripts": {
+    "test:geocode": "node scripts/test-nominatim-score.js"
+  },
   "dependencies": {
     "@netlify/blobs": "^9.1.2"
   },
