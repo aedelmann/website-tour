@@ -846,32 +846,215 @@ function majorityCurrency(codes, fallback) {
 }
 
 /**
+ * Fallback units-of-currency per 1 EUR when Frankfurter/ECB is unreachable.
+ * Approximate late-2025 ECB levels — used only as last resort.
+ */
+const STATIC_EUR_RATES = {
+  AUD: 1.65,
+  BRL: 6.1,
+  CAD: 1.55,
+  CHF: 0.92,
+  CNY: 7.2,
+  CZK: 24.4,
+  DKK: 7.46,
+  GBP: 0.84,
+  HKD: 8.5,
+  HUF: 390,
+  IDR: 20000,
+  ILS: 3.55,
+  INR: 100,
+  ISK: 140,
+  JPY: 165,
+  KRW: 1450,
+  MXN: 21.5,
+  MYR: 4.6,
+  NOK: 11.5,
+  NZD: 1.85,
+  PHP: 62,
+  PLN: 4.3,
+  RON: 5.0,
+  SEK: 11.3,
+  SGD: 1.45,
+  THB: 37,
+  TRY: 38,
+  USD: 1.08,
+  ZAR: 19.5,
+};
+
+const FRANKFURTER_BASE = 'https://api.frankfurter.app';
+
+function roundMoney(n) {
+  return Math.round((Number(n) || 0) * 100) / 100;
+}
+
+/** YYYY-MM-DD from a Tesla session timestamp (uses the date prefix as billed). */
+function sessionDateKey(session) {
+  const iso = session?.chargeStartDateTime || session?.chargeStopDateTime || session?.at;
+  if (!iso) return null;
+  const m = String(iso).match(/^(\d{4}-\d{2}-\d{2})/);
+  return m ? m[1] : null;
+}
+
+function sessionFxKey(at, spent, currency) {
+  return `${at || ''}|${roundMoney(spent)}|${String(currency || '').toUpperCase()}`;
+}
+
+/** Index prior snapshot sessions that already have costEur so we can reuse on API failure. */
+function indexPriorSessionFx(prior) {
+  const map = new Map();
+  if (!prior || !Array.isArray(prior.sites)) return map;
+  for (const site of prior.sites) {
+    for (const sess of site.sessions || []) {
+      if (!sess || typeof sess.costEur !== 'number' || !Number.isFinite(sess.costEur)) continue;
+      const key = sessionFxKey(sess.at, sess.spent, sess.currency);
+      map.set(key, {
+        costEur: sess.costEur,
+        fxRate: typeof sess.fxRate === 'number' ? sess.fxRate : null,
+        fxSource: sess.fxSource || 'prior',
+      });
+    }
+  }
+  return map;
+}
+
+/**
+ * Units of `currency` per 1 EUR on or before dateKey from a Frankfurter rates map.
+ * Weekend/holiday dates fall back to the previous published ECB day.
+ */
+function eurBaseRateOnOrBefore(ratesByDate, dateKey, currency) {
+  if (!ratesByDate || !dateKey || !currency) return null;
+  const cur = String(currency).toUpperCase();
+  if (cur === 'EUR') return 1;
+  const dates = Object.keys(ratesByDate).sort();
+  let chosen = null;
+  for (const d of dates) {
+    if (d <= dateKey) chosen = d;
+    else break;
+  }
+  if (!chosen) return null;
+  const rate = ratesByDate[chosen]?.[cur];
+  return typeof rate === 'number' && rate > 0 ? rate : null;
+}
+
+/**
+ * Convert amount in `currency` to EUR.
+ * fxRate is always "EUR per 1 unit of currency" so costEur ≈ amount * fxRate.
+ */
+function convertAmountToEur(amount, currency, dateKey, ratesByDate, priorHit) {
+  const amt = Number(amount) || 0;
+  const cur = String(currency || 'EUR').toUpperCase() || 'EUR';
+
+  if (cur === 'EUR') {
+    return { costEur: roundMoney(amt), fxRate: 1, fxSource: 'identity' };
+  }
+
+  const ecbPerEur = eurBaseRateOnOrBefore(ratesByDate, dateKey, cur);
+  if (ecbPerEur) {
+    const fxRate = 1 / ecbPerEur;
+    return { costEur: roundMoney(amt * fxRate), fxRate, fxSource: 'ecb' };
+  }
+
+  if (priorHit && typeof priorHit.costEur === 'number') {
+    const fxRate =
+      typeof priorHit.fxRate === 'number' && priorHit.fxRate > 0
+        ? priorHit.fxRate
+        : amt !== 0
+          ? priorHit.costEur / amt
+          : null;
+    return {
+      costEur: roundMoney(priorHit.costEur),
+      fxRate,
+      fxSource: 'prior',
+    };
+  }
+
+  const staticPerEur = STATIC_EUR_RATES[cur];
+  if (typeof staticPerEur === 'number' && staticPerEur > 0) {
+    const fxRate = 1 / staticPerEur;
+    return { costEur: roundMoney(amt * fxRate), fxRate, fxSource: 'static' };
+  }
+
+  // Unknown currency — leave as-is rather than invent a wild rate.
+  return { costEur: roundMoney(amt), fxRate: 1, fxSource: 'unknown' };
+}
+
+/**
+ * Fetch ECB reference rates (via frankfurter.app) for the session date span.
+ * One range request; returns { 'YYYY-MM-DD': { CZK: n, CHF: n, ... } } or {}.
+ */
+async function fetchFrankfurterRatesForSessions(sessions) {
+  let min = null;
+  let max = null;
+  for (const session of sessions || []) {
+    if (!session) continue;
+    const cur = sessionCurrency(session);
+    if (!cur || String(cur).toUpperCase() === 'EUR') continue;
+    const d = sessionDateKey(session);
+    if (!d) continue;
+    if (!min || d < min) min = d;
+    if (!max || d > max) max = d;
+  }
+  if (!min || !max) return {};
+
+  try {
+    const url = `${FRANKFURTER_BASE}/${min}..${max}`;
+    const res = await fetch(url, { headers: { Accept: 'application/json' } });
+    if (!res.ok) return {};
+    const body = await res.json();
+    return body && typeof body.rates === 'object' && body.rates ? body.rates : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+/**
  * Sanitize Tesla charging_history sessions into a public snapshot.
  * Omits VIN, street address, cabinet IDs. City + site name + Supercharger lat/lng OK.
+ * All totals/months/site.spent are EUR (converted). Per-session keeps original spent + costEur.
+ *
+ * @param {object[]} sessions
+ * @param {object} [meta]
+ * @param {{ prior?: object, ratesByDate?: object }} [options]
+ *   ratesByDate — inject Frankfurter-shaped rates in tests (skips network).
  */
-function aggregateSnapshot(sessions, meta) {
+async function aggregateSnapshot(sessions, meta, options = {}) {
+  const list = Array.isArray(sessions) ? sessions : [];
+  const priorFx = indexPriorSessionFx(options.prior);
+  const ratesByDate =
+    options.ratesByDate && typeof options.ratesByDate === 'object'
+      ? options.ratesByDate
+      : await fetchFrankfurterRatesForSessions(list);
+
   const sitesMap = new Map();
   const monthsMap = new Map();
   let totalKwh = 0;
-  let totalSpent = 0;
-  let currency = null;
+  let totalSpentEur = 0;
   let earliest = null;
   let latest = null;
   let lastStop = null;
   let lastStopTs = null;
 
-  for (const session of sessions) {
+  for (const session of list) {
     if (!session) continue;
-    // sessionCost() is the source of truth for totals.spent and site.spent
     const kwh = sessionEnergyKwh(session);
     const cost = sessionCost(session);
     const cur = sessionCurrency(session);
-    if (cur && !currency) currency = cur;
-    totalKwh += kwh;
-    totalSpent += cost;
-
+    const dateKey = sessionDateKey(session);
     const start = session.chargeStartDateTime || session.chargeStopDateTime;
     const stop = session.chargeStopDateTime || session.chargeStartDateTime;
+    const at = stop || start || null;
+    const priorHit = priorFx.get(sessionFxKey(at, cost, cur));
+    const { costEur, fxRate, fxSource } = convertAmountToEur(
+      cost,
+      cur,
+      dateKey,
+      ratesByDate,
+      priorHit
+    );
+
+    totalKwh += kwh;
+    totalSpentEur += costEur;
+
     if (start) {
       const t = new Date(start).getTime();
       if (!Number.isNaN(t) && (earliest == null || t < earliest)) earliest = t;
@@ -892,7 +1075,7 @@ function aggregateSnapshot(sessions, meta) {
       };
       prev.energyKwh += kwh;
       prev.sessionCount += 1;
-      prev.spent += cost;
+      prev.spent += costEur;
       monthsMap.set(mk, prev);
     }
 
@@ -914,14 +1097,18 @@ function aggregateSnapshot(sessions, meta) {
     };
     prev.energyKwh += kwh;
     prev.sessionCount += 1;
-    prev.spent += cost;
+    prev.spent += costEur;
     if (cur) prev.currencies.push(cur);
-    prev.sessions.push({
-      at: stop || start || null,
+    const sessOut = {
+      at,
       energyKwh: Math.round(kwh * 10) / 10,
-      spent: Math.round(cost * 100) / 100,
+      spent: roundMoney(cost),
       currency: cur,
-    });
+      costEur,
+      fxRate: fxRate != null ? Math.round(fxRate * 1e8) / 1e8 : null,
+      fxSource,
+    };
+    prev.sessions.push(sessOut);
     if (prev.lat == null && lat != null) prev.lat = lat;
     if (prev.lng == null && lng != null) prev.lng = lng;
     if (!prev.city && city) prev.city = city;
@@ -948,7 +1135,6 @@ function aggregateSnapshot(sessions, meta) {
   // Prefer last 3 calendar months when there are many; otherwise all in range.
   const monthsOut = months.length > 3 ? months.slice(-3) : months;
 
-  const fallbackCurrency = currency || (totalSpent > 0 ? 'EUR' : null);
   const sites = Array.from(sitesMap.values())
     .map((s) => ({
       name: s.name,
@@ -958,8 +1144,11 @@ function aggregateSnapshot(sessions, meta) {
       lng: s.lng,
       energyKwh: Math.round(s.energyKwh * 10) / 10,
       sessionCount: s.sessionCount,
-      spent: Math.round(s.spent * 100) / 100,
-      currency: majorityCurrency(s.currencies, fallbackCurrency),
+      spent: roundMoney(s.spent),
+      // Site/month/totals spend is always EUR after conversion.
+      currency: 'EUR',
+      // Keep majority original code for UI that wants native currency context.
+      nativeCurrency: majorityCurrency(s.currencies, 'EUR'),
       sessions: (s.sessions || [])
         .slice()
         .sort((a, b) => String(b.at || '').localeCompare(String(a.at || ''))),
@@ -972,7 +1161,7 @@ function aggregateSnapshot(sessions, meta) {
   return {
     updatedAt: new Date().toISOString(),
     source: 'tesla_fleet_charging_history',
-    note: 'Tesla-billed public/Supercharger sessions only (not home charging).',
+    note: 'Tesla-billed public/Supercharger sessions only (not home charging). Spend totals in EUR (FX via ECB/Frankfurter).',
     vehicle: 'Tesla Model Y',
     period: {
       start: startIso,
@@ -981,17 +1170,18 @@ function aggregateSnapshot(sessions, meta) {
     },
     totals: {
       energyKwh: Math.round(totalKwh * 10) / 10,
-      sessionCount: sessions.length,
+      sessionCount: list.length,
       uniqueSites: sites.length,
-      spent: Math.round(totalSpent * 100) / 100,
-      currency: fallbackCurrency,
+      spent: roundMoney(totalSpentEur),
+      currency: 'EUR',
     },
     months: monthsOut.map((m) => ({
       key: m.key,
       label: m.label,
       energyKwh: Math.round(m.energyKwh * 10) / 10,
       sessionCount: m.sessionCount,
-      spent: Math.round((m.spent || 0) * 100) / 100,
+      spent: roundMoney(m.spent || 0),
+      currency: 'EUR',
     })),
     sites,
     lastStop: lastStop || undefined,
@@ -1329,6 +1519,11 @@ module.exports = {
   SCOPES,
   aggregateHomeSnapshot,
   aggregateSnapshot,
+  convertAmountToEur,
+  eurBaseRateOnOrBefore,
+  fetchFrankfurterRatesForSessions,
+  indexPriorSessionFx,
+  STATIC_EUR_RATES,
   buildAuthorizeUrl,
   exchangeAuthorizationCode,
   fetchAllChargingHistory,

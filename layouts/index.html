@@ -211,7 +211,18 @@ document.addEventListener('DOMContentLoaded', function() {
         var n = Math.round(Number(amount) || 0);
         if (c === 'EUR') return '€ ' + n;
         if (c === 'CHF') return 'CHF ' + n;
+        if (c === 'GBP') return '£ ' + n;
         return c + ' ' + n;
+    }
+
+    function formatSessionMoney(sess, fallbackCurrency) {
+        var cur = (sess && (sess.currency || fallbackCurrency)) || 'EUR';
+        var line = formatMoney(sess && sess.spent, cur, fallbackCurrency);
+        var c = String(cur || '').toUpperCase();
+        if (c && c !== 'EUR' && sess && typeof sess.costEur === 'number') {
+            line += ' (≈ ' + formatMoney(sess.costEur, 'EUR') + ')';
+        }
+        return line;
     }
 
     function formatSessionDate(iso) {
@@ -227,16 +238,15 @@ document.addEventListener('DOMContentLoaded', function() {
             (s.city ? '<br>' + escapeHtml(s.city) : '') +
             '<br>' + formatKwh(s.energyKwh || 0) + ' kWh';
         var sessions = Array.isArray(s.sessions) ? s.sessions : [];
-        var siteCur = s.currency || defaultCurrency;
         if (typeof s.spent === 'number') {
-            html += '<br>' + formatMoney(s.spent, siteCur, defaultCurrency);
+            html += '<br>' + formatMoney(s.spent, s.currency || 'EUR', defaultCurrency || 'EUR');
         }
-        if (sessions.length >= 2) {
+        if (sessions.length >= 1) {
             sessions.forEach(function(sess) {
                 html +=
                     '<br>' + escapeHtml(formatSessionDate(sess.at)) +
                     ' · ' + formatKwh(sess.energyKwh || 0) +
-                    ' kWh · ' + formatMoney(sess.spent, sess.currency || siteCur, defaultCurrency);
+                    ' kWh · ' + formatSessionMoney(sess, s.nativeCurrency || defaultCurrency);
             });
         }
         return html;

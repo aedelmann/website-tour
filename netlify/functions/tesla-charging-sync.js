@@ -101,19 +101,25 @@ exports.handler = async (event) => {
       throw err;
     }
 
-    const snapshot = aggregateSnapshot(sessions, {
-      sessionCountFetched: sessions.length,
-    });
-    // Tesla may omit siteEntryLocation after unsorted retry; never wipe last-known pins.
-    // 1) Prefer Tesla coords already on the snapshot (sessionLatLng).
-    // 2) Copy from Blobs prior, then static/data/charging-stats.json — never invent GPS.
-    // 3) Geocode remaining missing names (Nominatim); results persist in Blobs for step 2 next sync.
+    // Load prior snapshot first: location preserve + reuse costEur when FX API fails.
     let previous = null;
     try {
       previous = await getSnapshot(event);
     } catch (_) {
       /* Blobs may be empty/misconfigured; static seed still applies */
     }
+
+    // Convert every session to EUR (Frankfurter/ECB historical rate by session date;
+    // static fallback; prior costEur reuse). Totals/months/site.spent are EUR.
+    const snapshot = await aggregateSnapshot(
+      sessions,
+      { sessionCountFetched: sessions.length },
+      { prior: previous }
+    );
+    // Tesla may omit siteEntryLocation after unsorted retry; never wipe last-known pins.
+    // 1) Prefer Tesla coords already on the snapshot (sessionLatLng).
+    // 2) Copy from Blobs prior, then static/data/charging-stats.json — never invent GPS.
+    // 3) Geocode remaining missing names (Nominatim); results persist in Blobs for step 2 next sync.
     const staticSeed = loadStaticChargingStats();
     preserveLocationsFromPrior(snapshot, [previous, staticSeed]);
     try {

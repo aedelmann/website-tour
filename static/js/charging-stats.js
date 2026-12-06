@@ -25,7 +25,19 @@
     var n = Math.round(Number(amount) || 0);
     if (c === 'EUR') return '€ ' + n;
     if (c === 'CHF') return 'CHF ' + n;
+    if (c === 'GBP') return '£ ' + n;
     return c + ' ' + n;
+  }
+
+  /** Session line: original currency, plus ≈ € when converted. */
+  function formatSessionMoney(sess, fallbackCurrency) {
+    var cur = sess && (sess.currency || fallbackCurrency) || 'EUR';
+    var line = formatMoney(sess && sess.spent, cur, fallbackCurrency);
+    var c = String(cur || '').toUpperCase();
+    if (c && c !== 'EUR' && typeof sess.costEur === 'number') {
+      line += ' (≈ ' + formatMoney(sess.costEur, 'EUR') + ')';
+    }
+    return line;
   }
 
   function formatSessionDate(iso) {
@@ -45,11 +57,11 @@
       formatKwh(s.energyKwh || 0) +
       ' kWh';
     var sessions = Array.isArray(s.sessions) ? s.sessions : [];
-    var siteCur = s.currency || defaultCurrency;
+    // Site spent is EUR after sync FX conversion.
     if (typeof s.spent === 'number') {
-      html += '<br>' + formatMoney(s.spent, siteCur, defaultCurrency);
+      html += '<br>' + formatMoney(s.spent, s.currency || 'EUR', defaultCurrency || 'EUR');
     }
-    if (sessions.length >= 2) {
+    if (sessions.length >= 1) {
       sessions.forEach(function (sess) {
         html +=
           '<br>' +
@@ -57,7 +69,7 @@
           ' · ' +
           formatKwh(sess.energyKwh || 0) +
           ' kWh · ' +
-          formatMoney(sess.spent, sess.currency || siteCur, defaultCurrency);
+          formatSessionMoney(sess, s.nativeCurrency || defaultCurrency);
       });
     }
     return html;
@@ -248,11 +260,12 @@
       if (max <= 0) max = 1;
       var html = '';
       var ariaParts = [];
-      var cur = totals.currency || 'EUR';
+      // Monthly spend is always EUR after sync FX conversion.
+      var cur = (months[0] && months[0].currency) || totals.currency || 'EUR';
       months.forEach(function (m, i) {
         var pct = Math.max(4, Math.round((m.energyKwh / max) * 100));
         var tip = formatKwh(m.energyKwh) + ' kWh';
-        var money = formatMoney(m.spent, cur);
+        var money = formatMoney(m.spent, m.currency || cur);
         ariaParts.push(m.label + ' ' + tip + ' · ' + money);
         html +=
           '<div class="charge-bar-col">' +
