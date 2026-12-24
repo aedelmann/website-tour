@@ -1,7 +1,7 @@
 /**
  * Hydrate Tesla robotaxi cash page from /api/robotaxi-cash.
  * Falls back to Hugo markup numbers if the snapshot is missing.
- * Source attribution: https://robotaxitracker.com
+ * Sources: https://robotaxitracker.com + https://www.tesla.com/robotaxi
  */
 (function () {
   'use strict';
@@ -10,11 +10,21 @@
   var state = {
     data: null,
     scenario: 'base',
-    milesPerDay: 100,
+    milesPerDay: 86.3,
+    crossCheckedMpd: 86.3,
   };
 
   function formatInt(n) {
     return Math.round(Number(n) || 0).toLocaleString('en-US');
+  }
+
+  function formatMpd(n) {
+    var v = Number(n);
+    if (!Number.isFinite(v)) return '—';
+    return (Math.round(v * 10) / 10).toLocaleString('en-US', {
+      minimumFractionDigits: Number.isInteger(Math.round(v * 10) / 10) ? 0 : 1,
+      maximumFractionDigits: 1,
+    });
   }
 
   function formatMoney(n) {
@@ -54,18 +64,49 @@
     return sc ? sc.monthlyRate : id === 'aggressive' ? 0.4 : id === 'conservative' ? 0.15 : 0.25;
   }
 
+  function crossCheckedRate(data) {
+    if (data && data.rates && data.rates.crossCheckedMilesPerDay != null) {
+      return Number(data.rates.crossCheckedMilesPerDay);
+    }
+    if (data && data.teslaOfficial && data.teslaOfficial.pace && data.teslaOfficial.pace.impliedMilesPerRobotaxiDay != null) {
+      return Number(data.teslaOfficial.pace.impliedMilesPerRobotaxiDay);
+    }
+    if (data && data.rates && data.rates.defaultMilesPerDay != null) {
+      return Number(data.rates.defaultMilesPerDay);
+    }
+    return 86.3;
+  }
+
+  function updateUtilMeta() {
+    var badge = document.querySelector('[data-rtx="crosscheck-badge"]');
+    var reset = document.getElementById('rtxResetMpd');
+    var atOfficial =
+      Math.abs(Number(state.milesPerDay) - Number(state.crossCheckedMpd)) < 0.05;
+    if (badge) {
+      badge.textContent = atOfficial
+        ? 'Cross-checked with Tesla official miles'
+        : 'Custom utilization scenario';
+      badge.classList.toggle('is-custom', !atOfficial);
+    }
+    if (reset) {
+      if (atOfficial) reset.setAttribute('hidden', '');
+      else reset.removeAttribute('hidden');
+    }
+  }
+
   function renderCash() {
     var data = state.data;
     if (!data || !data.fleet) return;
     var fleet = data.fleet.tracked || data.fleet.texasDmv || 0;
     var c = cashFromFleet(fleet, state.milesPerDay);
     var cumMiles =
-      data.miles && typeof data.miles.estimatedCumulative === 'number'
-        ? data.miles.estimatedCumulative
-        : data.cash && data.cash.cumulativeMiles;
+      (data.teslaOfficial && data.teslaOfficial.cumulativeMiles) ||
+      (data.miles && data.miles.teslaOfficialCumulative) ||
+      (data.cash && data.cash.cumulativeMiles) ||
+      (data.miles && data.miles.estimatedCumulative);
     var cumCash = cumMiles != null ? cumMiles * USD_PER_MILE : null;
 
-    setText('[data-rtx="mpd-label"]', formatInt(state.milesPerDay));
+    setText('[data-rtx="mpd-label"]', formatMpd(state.milesPerDay));
     setText('[data-rtx="daily-miles"]', formatInt(c.dailyMiles));
     setText('[data-rtx="daily-cash-fmt"]', formatMoney(c.dailyCash));
     setText('[data-rtx="monthly-cash-fmt"]', formatMoney(c.monthlyCash));
@@ -82,7 +123,35 @@
       setText('[data-rtx="m' + m + '-annual"]', formatInt(p.annualCash));
     });
 
+    updateUtilMeta();
     drawChart();
+  }
+
+  function renderTeslaCrossCheck(data) {
+    var t = data.teslaOfficial || {};
+    var pace = t.pace || {};
+    if (t.cumulativeMiles != null) {
+      setText('[data-rtx="tesla-cum-miles"]', formatInt(t.cumulativeMiles));
+      setText('[data-rtx="cum-miles"]', formatInt(t.cumulativeMiles));
+    }
+    if (t.cumulativeCash != null) {
+      setText('[data-rtx="tesla-cum-cash"]', formatMoney(t.cumulativeCash));
+    } else if (t.cumulativeMiles != null) {
+      setText('[data-rtx="tesla-cum-cash"]', formatMoney(t.cumulativeMiles * USD_PER_MILE));
+    }
+    if (pace.actualDailyMiles != null) {
+      setText('[data-rtx="tesla-daily-miles"]', formatInt(pace.actualDailyMiles));
+    }
+    if (pace.impliedMilesPerRobotaxiDay != null) {
+      setText('[data-rtx="tesla-mpd"]', formatMpd(pace.impliedMilesPerRobotaxiDay));
+    }
+    if (pace.label) {
+      var label =
+        pace.method === 'tesla_daily_delta'
+          ? 'Live daily delta from consecutive Tesla.com readings'
+          : pace.label;
+      setText('[data-rtx="tesla-pace-label"]', label);
+    }
   }
 
   function renderMarkets(markets) {
@@ -148,7 +217,6 @@
         return { t: Date.parse(p.at), y: p.texasDmv, kind: 'hist' };
       });
 
-    // Anchor projection from "now" using tracked fleet
     var milestones = [6, 12, 18].map(function (m) {
       var f = Math.round(fleet0 * Math.pow(1 + rate, m));
       return {
@@ -159,7 +227,6 @@
       };
     });
 
-    // Smooth monthly projection curve (18 months)
     var curve = [{ t: now, y: fleet0, kind: 'proj' }];
     for (var i = 1; i <= 18; i++) {
       curve.push({
@@ -190,7 +257,6 @@
       return pad.t + h - (v / yMax) * h;
     }
 
-    // grid
     ctx.strokeStyle = 'rgba(120, 113, 108, 0.18)';
     ctx.lineWidth = 1;
     for (var g = 0; g <= 4; g++) {
@@ -199,58 +265,34 @@
       ctx.moveTo(pad.l, gy);
       ctx.lineTo(pad.l + w, gy);
       ctx.stroke();
-      var val = yMax * (1 - g / 4);
       ctx.fillStyle = '#78716c';
       ctx.font = '11px "Plus Jakarta Sans", system-ui, sans-serif';
       ctx.textAlign = 'right';
-      ctx.fillText(formatInt(val), pad.l - 8, gy + 4);
+      ctx.fillText(formatInt((yMax * (4 - g)) / 4), pad.l - 8, gy + 4);
     }
 
-    // historical area + line
-    if (points.length) {
-      var grad = ctx.createLinearGradient(0, pad.t, 0, pad.t + h);
-      grad.addColorStop(0, 'rgba(180, 83, 9, 0.28)');
-      grad.addColorStop(1, 'rgba(180, 83, 9, 0.02)');
+    if (points.length > 1) {
       ctx.beginPath();
       points.forEach(function (p, idx) {
-        var px = x(p.t);
-        var py = y(p.y);
-        if (idx === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      });
-      ctx.lineTo(x(points[points.length - 1].t), y(0));
-      ctx.lineTo(x(points[0].t), y(0));
-      ctx.closePath();
-      ctx.fillStyle = grad;
-      ctx.fill();
-
-      ctx.beginPath();
-      points.forEach(function (p, idx) {
-        var px = x(p.t);
-        var py = y(p.y);
-        if (idx === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
+        if (idx === 0) ctx.moveTo(x(p.t), y(p.y));
+        else ctx.lineTo(x(p.t), y(p.y));
       });
       ctx.strokeStyle = '#b45309';
       ctx.lineWidth = 2.5;
       ctx.stroke();
     }
 
-    // projection curve
     ctx.beginPath();
     curve.forEach(function (p, idx) {
-      var px = x(p.t);
-      var py = y(p.y);
-      if (idx === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
+      if (idx === 0) ctx.moveTo(x(p.t), y(p.y));
+      else ctx.lineTo(x(p.t), y(p.y));
     });
-    ctx.setLineDash([7, 6]);
+    ctx.setLineDash([6, 5]);
     ctx.strokeStyle = '#0d9488';
     ctx.lineWidth = 2.25;
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // milestone dots
     var colors = { '+6m': '#4d7c5a', '+12m': '#0d9488', '+18m': '#b45309' };
     milestones.forEach(function (m) {
       var px = x(m.t);
@@ -268,7 +310,6 @@
       ctx.fillText(m.label, px, py - 12);
     });
 
-    // x labels
     ctx.fillStyle = '#78716c';
     ctx.font = '11px "Plus Jakarta Sans", system-ui, sans-serif';
     ctx.textAlign = 'center';
@@ -283,21 +324,17 @@
   function hydrate(data) {
     if (!data || !data.fleet) return false;
     state.data = data;
-    state.milesPerDay =
-      (data.rates && data.rates.defaultMilesPerDay) ||
-      (data.cash && data.cash.milesPerDay) ||
-      100;
+    state.crossCheckedMpd = crossCheckedRate(data);
+    state.milesPerDay = state.crossCheckedMpd;
     state.scenario =
       (data.projections && data.projections.defaultScenario) || 'base';
 
     setText('[data-rtx="tracked"]', formatInt(data.fleet.tracked));
     setText('[data-rtx="tracked-pill"]', formatInt(data.fleet.tracked));
+    setText('[data-rtx="tracked-inline"]', formatInt(data.fleet.tracked));
     setText('[data-rtx="markets"]', formatInt(data.fleet.activeMarkets || (data.fleet.markets || []).length));
     setText('[data-rtx="markets-pill"]', formatInt(data.fleet.activeMarkets || (data.fleet.markets || []).length));
     setText('[data-rtx="texas-dmv"]', formatInt(data.fleet.texasDmv));
-    if (data.miles && data.miles.estimatedCumulative) {
-      setText('[data-rtx="cum-miles"]', formatInt(data.miles.estimatedCumulative));
-    }
     if (data.updatedAt) {
       var d = new Date(data.updatedAt);
       setText(
@@ -315,8 +352,16 @@
       );
     }
 
+    renderTeslaCrossCheck(data);
+
     var slider = document.getElementById('rtxMilesPerDay');
-    if (slider) slider.value = String(state.milesPerDay);
+    if (slider) {
+      var min = Number(slider.min) || 20;
+      var max = Number(slider.max) || 300;
+      var v = Math.min(max, Math.max(min, state.milesPerDay));
+      state.milesPerDay = v;
+      slider.value = String(v);
+    }
 
     document.querySelectorAll('.rtx-scenario').forEach(function (btn) {
       btn.classList.toggle('is-active', btn.getAttribute('data-scenario') === state.scenario);
@@ -381,7 +426,16 @@
     var slider = document.getElementById('rtxMilesPerDay');
     if (slider) {
       slider.addEventListener('input', function () {
-        state.milesPerDay = Number(slider.value) || 100;
+        state.milesPerDay = Number(slider.value) || state.crossCheckedMpd;
+        renderCash();
+      });
+    }
+
+    var reset = document.getElementById('rtxResetMpd');
+    if (reset) {
+      reset.addEventListener('click', function () {
+        state.milesPerDay = state.crossCheckedMpd;
+        if (slider) slider.value = String(state.milesPerDay);
         renderCash();
       });
     }
@@ -407,7 +461,6 @@
       })
       .then(function (data) {
         hydrate(data);
-        // Refresh count targets from live data
         document.querySelectorAll('.rtx-count[data-rtx="tracked"]').forEach(function (el) {
           el.setAttribute('data-count', String(data.fleet.tracked || 0));
           el.removeAttribute('data-counted');
@@ -427,11 +480,24 @@
         initRevealAndCounts();
       })
       .catch(function () {
-        // Keep Hugo-seeded markup; still wire interactions with fallback math
         state.data = {
           fleet: { tracked: 3451, texasDmv: 2862, activeMarkets: 9, markets: [] },
-          rates: { defaultMilesPerDay: 100, usdPerMile: 2 },
-          miles: { estimatedCumulative: 7000000 },
+          rates: {
+            defaultMilesPerDay: 86.3,
+            crossCheckedMilesPerDay: 86.3,
+            usdPerMile: 2,
+          },
+          teslaOfficial: {
+            cumulativeMiles: 18022972,
+            cumulativeCash: 36045944,
+            pace: {
+              actualDailyMiles: 297918.16,
+              impliedMilesPerRobotaxiDay: 86.3,
+              method: 'milestone_delta',
+              label: 'Robotaxi Tracker estimate (~7M by Nov 17, 2026)',
+            },
+          },
+          miles: { estimatedCumulative: 7000000, teslaOfficialCumulative: 18022972 },
           history: { texasDmv: [] },
           projections: {
             defaultScenario: 'base',
@@ -442,6 +508,10 @@
             },
           },
         };
+        state.crossCheckedMpd = 86.3;
+        state.milesPerDay = 86.3;
+        renderTeslaCrossCheck(state.data);
+        renderCash();
         initRevealAndCounts();
         drawChart();
       });

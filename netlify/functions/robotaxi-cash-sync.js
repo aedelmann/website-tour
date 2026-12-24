@@ -37,7 +37,7 @@ function respond(status, body) {
 
 exports.handler = async (event) => {
   try {
-    const snapshot = await fetchLiveSnapshot();
+    const snapshot = await fetchLiveSnapshot(event);
     await setSnapshot(event, snapshot);
     return respond(200, {
       ok: true,

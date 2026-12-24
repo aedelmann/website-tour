@@ -66,7 +66,7 @@ exports.handler = async (event) => {
 
   // Stale or missing Blobs — try a live fetch so first deploy still works.
   try {
-    const fresh = await fetchLiveSnapshot();
+    const fresh = await fetchLiveSnapshot(event);
     try {
       await setSnapshot(event, fresh);
     } catch (_) {

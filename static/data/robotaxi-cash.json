@@ -1,21 +1,25 @@
 {
   "ok": true,
-  "schemaVersion": 2,
-  "updatedAt": "2026-12-24T18:57:29.772Z",
+  "schemaVersion": 3,
+  "updatedAt": "2026-12-24T18:00:00.000Z",
   "source": {
-    "name": "Robotaxi Tracker",
+    "name": "Robotaxi Tracker + Tesla",
     "url": "https://robotaxitracker.com",
-    "attribution": "Data and fleet figures from Robotaxi Tracker (https://robotaxitracker.com).",
+    "attribution": "Fleet figures from Robotaxi Tracker (https://robotaxitracker.com). Official autonomous miles from Tesla (https://www.tesla.com/robotaxi).",
     "feeds": [
       "https://robotaxitracker.com/updates/rss.xml",
       "https://robotaxitracker.com/news/rss.xml",
-      "https://robotaxitracker.com/llms.txt"
+      "https://robotaxitracker.com/llms.txt",
+      "https://www.tesla.com/robotaxi",
+      "https://www.tesla.com/cuaverse/api/fsd/robotaxi-counter-params"
     ],
-    "notes": "National tracked fleet baseline (3,451) is calibrated to Robotaxi Tracker’s U.S. fleet count at Texas DMV 2,862 and advances daily with Robotaxi Tracker’s Texas DMV RSS feed because the JSON API (/v1/api/*, /data/*.json, /vehicles) is behind Cloudflare from hosting IPs. Known city counts scale to the Texas DMV total; the remainder is listed as Other U.S. markets (CA/AZ/etc.). Cash uses $2 USD per mile with an adjustable miles-per-robotaxi-per-day assumption."
+    "notes": "National tracked fleet baseline (3,451) is calibrated to Robotaxi Tracker’s U.S. fleet count at Texas DMV 2,862 and advances daily with Robotaxi Tracker’s Texas DMV RSS feed because the JSON API (/v1/api/*, /data/*.json, /vehicles) is behind Cloudflare from hosting IPs. Known city counts scale to the Texas DMV total; the remainder is listed as Other U.S. markets (CA/AZ/etc.). Default miles/robotaxi/day is cross-checked from Tesla’s official “Miles Driven Autonomously” counter (https://www.tesla.com/robotaxi); Day-1 pace uses the latest historical milestone until consecutive daily Tesla snapshots accumulate. Cash uses $2 USD per mile."
   },
   "rates": {
     "usdPerMile": 2,
-    "defaultMilesPerDay": 100
+    "defaultMilesPerDay": 86.3,
+    "crossCheckedMilesPerDay": 86.3,
+    "fallbackMilesPerDay": 100
   },
   "fleet": {
     "tracked": 3451,
@@ -104,18 +108,47 @@
         "miles": 46262
       }
     ],
-    "note": "Cumulative miles from Tesla Robotaxi Safety Report (via Robotaxi Tracker). Estimated cumulative (~7M by Nov 17, 2026) is Robotaxi Tracker’s published estimate; not refreshed live."
+    "teslaOfficialCumulative": 18022972,
+    "teslaOfficialAt": "2026-12-24T00:00:00.000Z",
+    "note": "Cumulative autonomous miles prefer Tesla’s live official counter on tesla.com/robotaxi. Safety-report / Robotaxi Tracker milestones (3.1M through Oct 18; ~7M by Nov 17) are retained for Day-1 pace."
+  },
+  "teslaOfficial": {
+    "cumulativeMiles": 18022972,
+    "at": "2026-12-24T00:00:00.000Z",
+    "source": "seed",
+    "sourceUrl": "https://www.tesla.com/robotaxi",
+    "pageUrl": "https://www.tesla.com/robotaxi",
+    "cumulativeCash": 36045944,
+    "pace": {
+      "method": "milestone_delta",
+      "label": "Robotaxi Tracker estimate (~7M by Nov 17, 2026)",
+      "fromAt": "2026-11-17T00:00:00.000Z",
+      "fromMiles": 7000000,
+      "toAt": "2026-12-24T00:00:00.000Z",
+      "toMiles": 18022972,
+      "deltaMiles": 11022972,
+      "spanDays": 37,
+      "actualDailyMiles": 297918.16,
+      "impliedMilesPerRobotaxiDay": 86.3
+    },
+    "history": [
+      {
+        "at": "2026-12-24T00:00:00.000Z",
+        "cumulativeMiles": 18022972,
+        "source": "seed"
+      }
+    ]
   },
   "cash": {
     "usdPerMile": 2,
-    "milesPerDay": 100,
+    "milesPerDay": 86.3,
     "fleet": 3451,
-    "dailyMiles": 345100,
-    "dailyCash": 690200,
-    "monthlyCash": 20706000,
-    "annualCash": 251923000,
-    "cumulativeMiles": 7000000,
-    "cumulativeCash": 14000000
+    "dailyMiles": 297821.3,
+    "dailyCash": 595642.6,
+    "monthlyCash": 17869278,
+    "annualCash": 217409549,
+    "cumulativeMiles": 18022972,
+    "cumulativeCash": 36045944
   },
   "history": {
     "texasDmv": [
@@ -291,7 +324,14 @@
         "squareMiles": null
       }
     ],
-    "observedMonthlyGrowth": 0.5
+    "observedMonthlyGrowth": 0.5,
+    "teslaOfficialMiles": [
+      {
+        "at": "2026-12-24T00:00:00.000Z",
+        "cumulativeMiles": 18022972,
+        "source": "seed"
+      }
+    ]
   },
   "projections": {
     "defaultScenario": "base",
@@ -305,25 +345,25 @@
             "months": 6,
             "fleet": 7982,
             "monthlyRate": 0.15,
-            "dailyCash": 1596400,
-            "monthlyCash": 47892000,
-            "annualCash": 582686000
+            "dailyCash": 1377693.2,
+            "monthlyCash": 41330796,
+            "annualCash": 502858018
           },
           {
             "months": 12,
             "fleet": 18464,
             "monthlyRate": 0.15,
-            "dailyCash": 3692800,
-            "monthlyCash": 110784000,
-            "annualCash": 1347872000
+            "dailyCash": 3186886.4,
+            "monthlyCash": 95606592,
+            "annualCash": 1163213536
           },
           {
             "months": 18,
             "fleet": 42708,
             "monthlyRate": 0.15,
-            "dailyCash": 8541600,
-            "monthlyCash": 256248000,
-            "annualCash": 3117684000
+            "dailyCash": 7371400.8,
+            "monthlyCash": 221142024,
+            "annualCash": 2690561292
           }
         ]
       },
@@ -336,25 +376,25 @@
             "months": 6,
             "fleet": 13165,
             "monthlyRate": 0.25,
-            "dailyCash": 2633000,
-            "monthlyCash": 78990000,
-            "annualCash": 961045000
+            "dailyCash": 2272279,
+            "monthlyCash": 68168370,
+            "annualCash": 829381835
           },
           {
             "months": 12,
             "fleet": 50219,
             "monthlyRate": 0.25,
-            "dailyCash": 10043800,
-            "monthlyCash": 301314000,
-            "annualCash": 3665987000
+            "dailyCash": 8667799.4,
+            "monthlyCash": 260033982,
+            "annualCash": 3163746781
           },
           {
             "months": 18,
             "fleet": 191569,
             "monthlyRate": 0.25,
-            "dailyCash": 38313800,
-            "monthlyCash": 1149414000,
-            "annualCash": 13984537000
+            "dailyCash": 33064809.4,
+            "monthlyCash": 991944282,
+            "annualCash": 12068655431
           }
         ]
       },
@@ -367,29 +407,29 @@
             "months": 6,
             "fleet": 25984,
             "monthlyRate": 0.4,
-            "dailyCash": 5196800,
-            "monthlyCash": 155904000,
-            "annualCash": 1896832000
+            "dailyCash": 4484838.4,
+            "monthlyCash": 134545152,
+            "annualCash": 1636966016
           },
           {
             "months": 12,
             "fleet": 195651,
             "monthlyRate": 0.4,
-            "dailyCash": 39130200,
-            "monthlyCash": 1173906000,
-            "annualCash": 14282523000
+            "dailyCash": 33769362.6,
+            "monthlyCash": 1013080878,
+            "annualCash": 12325817349
           },
           {
             "months": 18,
             "fleet": 1473159,
             "monthlyRate": 0.4,
-            "dailyCash": 294631800,
-            "monthlyCash": 8838954000,
-            "annualCash": 107540607000
+            "dailyCash": 254267243.4,
+            "monthlyCash": 7628017302,
+            "annualCash": 92807543841
           }
         ]
       }
     },
-    "explanation": "Projections compound monthly from the current tracked fleet. Conservative +15%/mo, Base +25%/mo, Aggressive +40%/mo — early-stage rollout rates grounded in recent TxDMV growth, dampened from peak short-window CAGs."
+    "explanation": "Projections compound monthly from the current tracked fleet using the Tesla-cross-checked miles/robotaxi/day rate (adjustable on the page). Conservative +15%/mo, Base +25%/mo, Aggressive +40%/mo — early-stage rollout rates grounded in recent TxDMV growth, dampened from peak short-window CAGs."
   }
 }
