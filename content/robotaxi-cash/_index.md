@@ -2,5 +2,5 @@
 title: "Tesla robotaxi cash"
 date: 2026-12-24
 type: "robotaxi-cash"
-description: "Tracked Tesla robotaxis converted to cash at $2 USD per mile, with 6-, 12-, and 18-month growth projections. Fleet data from Robotaxi Tracker."
+description: "24-month Tesla robotaxi fleet projection at the actual observed week-over-week growth rate, with revenue run rate at $2 USD per mile."
 ---

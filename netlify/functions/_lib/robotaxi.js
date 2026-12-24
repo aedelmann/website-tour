@@ -659,22 +659,110 @@ function buildScenarioProjections(fleet, milesPerDay = DEFAULT_MILES_PER_DAY) {
   return scenarios;
 }
 
+/** ISO week key (YYYY-Www) from an ISO timestamp — groups same-calendar-week readings. */
+function isoWeekKey(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  // ISO week date: Thursday of the week determines the year/week number.
+  const day = d.getUTCDay() || 7;
+  const thursday = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + (4 - day)));
+  const yearStart = new Date(Date.UTC(thursday.getUTCFullYear(), 0, 1));
+  const week = Math.ceil((((thursday - yearStart) / 86400000) + 1) / 7);
+  return `${thursday.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
+}
+
 /**
- * Estimate observed weekly growth from a TxDMV history series.
- * Caps the result so extreme short windows don't explode projections.
+ * Normalize TxDMV history rows into `{ at, value }` points.
+ * Accepts raw RSS parse rows (`from`/`to`) or chart series (`texasDmv`).
  */
-function estimateWeeklyGrowthFromHistory(history, { cap = 0.15 } = {}) {
+function historyValuePoints(history) {
+  if (!Array.isArray(history)) return [];
+  const points = [];
+  for (const p of history) {
+    if (!p || !p.at) continue;
+    const value =
+      p.to != null
+        ? Number(p.to)
+        : p.texasDmv != null
+          ? Number(p.texasDmv)
+          : p.value != null
+            ? Number(p.value)
+            : NaN;
+    if (!Number.isFinite(value) || value <= 0) continue;
+    points.push({ at: p.at, value });
+  }
+  return points.sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
+}
+
+/**
+ * Collapse history to one reading per ISO week (last observation wins).
+ * Filters out same-day RSS batch spam so WoW reflects real week changes.
+ */
+function weeklyFleetSamples(history) {
+  const points = historyValuePoints(history);
+  const byWeek = new Map();
+  for (const p of points) {
+    const key = isoWeekKey(p.at);
+    if (!key) continue;
+    byWeek.set(key, p);
+  }
+  return [...byWeek.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([, p]) => p);
+}
+
+/**
+ * Estimate observed week-over-week growth from actual TxDMV / fleet history.
+ *
+ * Prefer the geometric mean of consecutive ISO-week samples (true WoW from
+ * source numbers). Fall back to first→last weekly CAGR when fewer than 3
+ * weekly samples exist. Soft-caps only pathological outliers (data errors).
+ */
+function estimateWeeklyGrowthFromHistory(history, { cap = 0.5 } = {}) {
+  const weeks = weeklyFleetSamples(history);
+  if (weeks.length >= 3) {
+    let logSum = 0;
+    let n = 0;
+    for (let i = 1; i < weeks.length; i += 1) {
+      const prev = weeks[i - 1].value;
+      const next = weeks[i].value;
+      if (!(prev > 0) || !(next > 0)) continue;
+      logSum += Math.log(next / prev);
+      n += 1;
+    }
+    if (n > 0) {
+      const weekly = Math.exp(logSum / n) - 1;
+      if (!Number.isFinite(weekly)) return null;
+      return Math.min(cap, Math.max(0, roundRate(weekly)));
+    }
+  }
+
+  if (weeks.length >= 2) {
+    const first = weeks[0];
+    const last = weeks[weeks.length - 1];
+    const t0 = new Date(first.at).getTime();
+    const t1 = new Date(last.at).getTime();
+    if (!(t1 > t0) || first.value <= 0 || last.value <= 0) return null;
+    const days = (t1 - t0) / 86400000;
+    if (days < 1) return null;
+    const weekly = Math.pow(last.value / first.value, 7 / days) - 1;
+    if (!Number.isFinite(weekly)) return null;
+    return Math.min(cap, Math.max(0, roundRate(weekly)));
+  }
+
+  // Legacy raw from/to rows (no texasDmv / fewer weekly buckets).
   if (!Array.isArray(history) || history.length < 2) return null;
   const first = history[0];
   const last = history[history.length - 1];
-  if (!first.at || !last.at || !first.from || !last.to) return null;
+  if (!first || !last || !first.at || !last.at) return null;
+  const from = Number(first.from != null ? first.from : first.texasDmv);
+  const to = Number(last.to != null ? last.to : last.texasDmv);
   const t0 = new Date(first.at).getTime();
   const t1 = new Date(last.at).getTime();
-  if (!(t1 > t0) || first.from <= 0 || last.to <= 0) return null;
+  if (!(t1 > t0) || !(from > 0) || !(to > 0)) return null;
   const days = (t1 - t0) / 86400000;
   if (days < 1) return null;
-  const factor = last.to / first.from;
-  const weekly = Math.pow(factor, 7 / days) - 1;
+  const weekly = Math.pow(to / from, 7 / days) - 1;
   if (!Number.isFinite(weekly)) return null;
   return Math.min(cap, Math.max(0, roundRate(weekly)));
 }
@@ -982,6 +1070,22 @@ function buildSnapshotFromLive({
       ? weeklyToMonthlyEquivalent(observedWeekly)
       : estimateMonthlyGrowthFromHistory(history);
   const projections = buildScenarioProjections(fleetForCash, milesPerDay);
+  const observedProjection =
+    observedWeekly != null
+      ? {
+          id: 'observed',
+          label: 'Actual WoW (sources)',
+          weeklyRate: observedWeekly,
+          monthlyRateEquivalent: weeklyToMonthlyEquivalent(observedWeekly),
+          annualizedRate: weeklyToAnnualized(observedWeekly),
+          monthlyRate: weeklyToMonthlyEquivalent(observedWeekly),
+          milestones: projectGrowth({
+            fleet: fleetForCash,
+            weeklyRate: observedWeekly,
+            milesPerDay,
+          }),
+        }
+      : null;
 
   // Chart series: historical TxDMV + optional tracked marker
   const series = history.map((p) => ({
@@ -1054,18 +1158,18 @@ function buildSnapshotFromLive({
       teslaOfficialMiles: milesHistory,
     },
     projections: {
-      defaultScenario: 'base',
+      defaultScenario: 'observed',
       compounding: 'weekly',
       milestonesMonths: PROJECTION_MONTHS.slice(),
       weeksPerMilestone: { ...PROJECTION_WEEKS_BY_MONTH },
       observedWeeklyGrowth: observedWeekly,
+      observed: observedProjection,
       scenarios: projections,
       explanation:
-        'Projections compound weekly from the current tracked fleet using the Tesla-cross-checked ' +
-        'miles/robotaxi/day rate (adjustable on the page): fleet × (1 + weeklyRate)^weeks, with ' +
-        '6 / 12 / 18 / 24 months = 26 / 52 / 78 / 104 weeks. ' +
-        'Scenario presets are weekly % rates (Conservative ~3.2%/wk, Base ~5.2%/wk, Aggressive ~7.9%/wk) ' +
-        '— roughly equivalent to the prior +15% / +25% / +40% monthly compounds — grounded in recent TxDMV growth and dampened from peak short-window CAGs.',
+        '24-month projections compound weekly at the actual observed week-over-week fleet growth rate ' +
+        'computed from Robotaxi Tracker TxDMV history (geometric mean of consecutive ISO-week samples): ' +
+        'fleet × (1 + observedWoW)^weeks, with 6 / 12 / 18 / 24 months = 26 / 52 / 78 / 104 weeks. ' +
+        'Revenue run rate = fleet × Tesla-cross-checked mi/robotaxi/day × $2/mile × 365.',
     },
   };
 }
@@ -1341,6 +1445,24 @@ async function applyFleetPush(event, payload) {
       cumulativeMiles: snapshot.teslaOfficial.cumulativeMiles,
     });
     snapshot.projections.scenarios = buildScenarioProjections(payload.fleetTracked, milesPerDay);
+    const obsRate = snapshot.projections.observedWeeklyGrowth;
+    if (obsRate != null && Number.isFinite(Number(obsRate))) {
+      const r = Number(obsRate);
+      snapshot.projections.observed = {
+        id: 'observed',
+        label: 'Actual WoW (sources)',
+        weeklyRate: r,
+        monthlyRateEquivalent: weeklyToMonthlyEquivalent(r),
+        annualizedRate: weeklyToAnnualized(r),
+        monthlyRate: weeklyToMonthlyEquivalent(r),
+        milestones: projectGrowth({
+          fleet: payload.fleetTracked,
+          weeklyRate: r,
+          milesPerDay,
+        }),
+      };
+      snapshot.projections.defaultScenario = 'observed';
+    }
   }
 
   if (snapshot.teslaOfficial && snapshot.teslaOfficial.history) {
@@ -1489,6 +1611,9 @@ module.exports = {
   buildScenarioProjections,
   estimateWeeklyGrowthFromHistory,
   estimateMonthlyGrowthFromHistory,
+  weeklyFleetSamples,
+  historyValuePoints,
+  isoWeekKey,
   trackedFleetFromTexasDmv,
   allocateMarkets,
   extrapolateTeslaCounter,
