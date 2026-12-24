@@ -1,7 +1,7 @@
 /**
  * Tesla robotaxi cash — focused 24-month view.
- * Drives projections from the actual observed WoW fleet growth in the snapshot
- * (Robotaxi Tracker TxDMV history), with revenue at $2/mile × Tesla-cross-checked mi/day.
+ * Observed WoW fleet growth tapers toward a 1%/wk floor (excess halves each quarter).
+ * Revenue = fleet × Tesla-cross-checked mi/day × $2/mile.
  */
 (function () {
   'use strict';
@@ -9,6 +9,8 @@
   var USD_PER_MILE = 2;
   var MILESTONE_MONTHS = [6, 12, 18, 24];
   var WEEKS_BY_MONTH = { 6: 26, 12: 52, 18: 78, 24: 104 };
+  var TAPER_HALF_LIFE_WEEKS = 13;
+  var TAPER_GROWTH_FLOOR = 0.01;
   var FALLBACK_MPD = 86.3;
   var FALLBACK_FLEET = 3451;
 
@@ -96,16 +98,47 @@
     return Number(pct) / 100;
   }
 
-  function project(fleet, months, weeklyPct, milesPerDay) {
-    var weeks = monthsToWeeks(months);
-    var f = fleet * Math.pow(1 + weeklyPctToDecimal(weeklyPct), weeks);
-    var c = cashFromFleet(f, milesPerDay);
+  function growthFloor(g0) {
+    var g = Number(g0);
+    if (!Number.isFinite(g) || g < 0) return 0;
+    return Math.min(TAPER_GROWTH_FLOOR, g);
+  }
+
+  /** g(w) = gFloor + (g0 - gFloor) * 0.5^(w / 13); w=0 → g0 */
+  function taperedWeeklyRate(g0, week) {
+    var g = Number(g0);
+    var w = Number(week);
+    if (!Number.isFinite(g) || w === 0) return g;
+    var floor = growthFloor(g);
+    return floor + (g - floor) * Math.pow(0.5, w / TAPER_HALF_LIFE_WEEKS);
+  }
+
+  /**
+   * Week-by-week tapered projection. Matches netlify/functions/_lib/robotaxi.js.
+   */
+  function projectTapered(fleet0, g0Decimal, weeks, milesPerDay) {
+    var floor = growthFloor(g0Decimal);
+    var f = fleet0;
+    var rate = g0Decimal;
+    for (var w = 1; w <= weeks; w++) {
+      rate = floor + (g0Decimal - floor) * Math.pow(0.5, w / TAPER_HALF_LIFE_WEEKS);
+      f *= 1 + rate;
+    }
+    var fleetRounded = Math.round(f);
+    var c = cashFromFleet(fleetRounded, milesPerDay);
     return {
-      fleet: Math.round(f),
+      fleet: fleetRounded,
       weeks: weeks,
+      weeklyRate: rate,
+      weeklyPct: rate * 100,
       annualCash: c.annualCash,
       dailyCash: c.dailyCash,
     };
+  }
+
+  function project(fleet, months, weeklyPct, milesPerDay) {
+    var weeks = monthsToWeeks(months);
+    return projectTapered(fleet, weeklyPctToDecimal(weeklyPct), weeks, milesPerDay);
   }
 
   function crossCheckedRate(data) {
@@ -197,12 +230,22 @@
     return null;
   }
 
+  function milestoneFromApi(data, months) {
+    var obs = data && data.projections && data.projections.observed;
+    if (!obs || !Array.isArray(obs.milestones)) return null;
+    for (var i = 0; i < obs.milestones.length; i++) {
+      if (obs.milestones[i] && obs.milestones[i].months === months) return obs.milestones[i];
+    }
+    return null;
+  }
+
   function renderAll() {
     var data = state.data;
     if (!data || !data.fleet) return;
     var fleet = data.fleet.tracked || data.fleet.texasDmv || 0;
     var wow = state.weeklyGrowthPct;
     var c = cashFromFleet(fleet, state.milesPerDay);
+    var floorPct = wow == null ? null : growthFloor(weeklyPctToDecimal(wow)) * 100;
 
     setText('[data-rtx="tracked"]', formatInt(fleet));
     setText(
@@ -213,6 +256,10 @@
       '[data-rtx="observed-weekly-inline"]',
       wow == null ? '—' : formatPct(wow, 1) + '%/wk'
     );
+    setText(
+      '[data-rtx="taper-floor"]',
+      floorPct == null ? '1.0' : formatPct(floorPct, 1)
+    );
     setText('[data-rtx="mpd-label"]', formatMpd(state.milesPerDay));
     setText('[data-rtx="annual-cash"]', formatInt(c.annualCash));
     setText('[data-rtx="daily-cash-fmt"]', formatMoneyCompact(c.dailyCash));
@@ -222,31 +269,54 @@
         setText('[data-rtx="m' + m + '-fleet"]', '—');
         setText('[data-rtx="m' + m + '-annual"]', '—');
         setText('[data-rtx="m' + m + '-daily"]', '—');
+        setText('[data-rtx="m' + m + '-wow"]', '—');
         return;
       }
-      var p = project(fleet, m, wow, state.milesPerDay);
+      var api = milestoneFromApi(data, m);
+      var p =
+        api && api.fleet != null
+          ? {
+              fleet: api.fleet,
+              annualCash: api.annualCash,
+              dailyCash: api.dailyCash,
+              weeklyPct: Number(api.weeklyRate) * 100,
+            }
+          : project(fleet, m, wow, state.milesPerDay);
       setText('[data-rtx="m' + m + '-fleet"]', formatFleetCompact(p.fleet));
       setText('[data-rtx="m' + m + '-annual"]', formatMoneyCompact(p.annualCash).replace(/^\$/, ''));
       setText('[data-rtx="m' + m + '-daily"]', formatMoneyCompact(p.dailyCash));
+      setText(
+        '[data-rtx="m' + m + '-wow"]',
+        formatPct(p.weeklyPct != null ? p.weeklyPct : p.weeklyRate * 100, 1) + '%/wk'
+      );
     });
 
     drawChart();
   }
 
-  function buildChartPoints(fleet0, weeklyDec, milesPerDay) {
+  function buildChartPoints(fleet0, g0Decimal, milesPerDay) {
     var now = Date.now();
     var points = [];
+    var floor = growthFloor(g0Decimal);
+    var f = fleet0;
     for (var w = 0; w <= 104; w++) {
-      var f = fleet0 * Math.pow(1 + weeklyDec, w);
-      var cash = cashFromFleet(f, milesPerDay);
-      var months = w / (52 / 12);
+      var rate = g0Decimal;
+      if (w > 0) {
+        rate = floor + (g0Decimal - floor) * Math.pow(0.5, w / TAPER_HALF_LIFE_WEEKS);
+        f *= 1 + rate;
+      }
+      var fleetRounded = Math.round(f);
+      var cash = cashFromFleet(fleetRounded, milesPerDay);
       points.push({
         week: w,
         t: now + w * 7 * 86400000,
-        fleet: f,
+        fleet: fleetRounded,
+        fleetExact: f,
+        weeklyRate: rate,
+        weeklyPct: rate * 100,
         annualCash: cash.annualCash,
         dailyCash: cash.dailyCash,
-        months: months,
+        months: w / (52 / 12),
         milestone: w === 26 || w === 52 || w === 78 || w === 104 ? w / (52 / 12) : null,
       });
     }
@@ -267,8 +337,8 @@
     ctx.clearRect(0, 0, cssW, cssH);
 
     var fleet0 = data.fleet.tracked || data.fleet.texasDmv || 0;
-    var weeklyDec = weeklyPctToDecimal(state.weeklyGrowthPct);
-    var points = buildChartPoints(fleet0, weeklyDec, state.milesPerDay);
+    var g0 = weeklyPctToDecimal(state.weeklyGrowthPct);
+    var points = buildChartPoints(fleet0, g0, state.milesPerDay);
     state.chartPoints = points;
 
     var fleetMax = points[points.length - 1].fleet * 1.08;
@@ -444,7 +514,10 @@
       '<br>Annual: ' +
       formatMoneyCompact(p.annualCash) +
       '<br>Daily: ' +
-      formatMoneyCompact(p.dailyCash);
+      formatMoneyCompact(p.dailyCash) +
+      '<br>WoW: ' +
+      formatPct(p.weeklyPct, 1) +
+      '%/wk';
     var left = clientX - rect.left + 14;
     var top = clientY - rect.top - 12;
     if (left + 160 > rect.width) left = clientX - rect.left - 170;
@@ -581,7 +654,7 @@
           },
           projections: {
             defaultScenario: 'observed',
-            compounding: 'weekly',
+            compounding: 'weekly_tapered',
             observedWeeklyGrowth: null,
           },
         };

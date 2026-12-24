@@ -19,6 +19,9 @@ const {
   computeCashMetrics,
   projectGrowth,
   buildScenarioProjections,
+  buildTaperedSeries,
+  taperedWeeklyRate,
+  growthFloor,
   estimateWeeklyGrowthFromHistory,
   estimateMonthlyGrowthFromHistory,
   monthsToWeeks,
@@ -26,6 +29,8 @@ const {
   weeklyToAnnualized,
   PROJECTION_MONTHS,
   GROWTH_SCENARIOS,
+  TAPER_HALF_LIFE_WEEKS,
+  TAPER_GROWTH_FLOOR,
   trackedFleetFromTexasDmv,
   allocateMarkets,
   extrapolateTeslaCounter,
@@ -106,9 +111,9 @@ test('tracked fleet advances additively with future TxDMV updates', () => {
   assert.notStrictEqual(trackedFleetFromTexasDmv(2862), 2117);
 });
 
-test('blob key / schema v3 invalidates prior caches', () => {
+test('blob key / schema v4 invalidates prior caches', () => {
   assert.strictEqual(KEY_SNAPSHOT, 'robotaxi-cash-v3');
-  assert.ok(SCHEMA_VERSION >= 3);
+  assert.ok(SCHEMA_VERSION >= 4);
 });
 
 test('parseTexasDmvHistory extracts Tesla TxDMV points ascending', () => {
@@ -223,7 +228,28 @@ test('monthsToWeeks maps 6/12/18/24 → 26/52/78/104', () => {
   assert.deepStrictEqual(PROJECTION_MONTHS, [6, 12, 18, 24]);
 });
 
-test('projectGrowth compounds weekly across 6/12/18/24 months', () => {
+test('growthFloor never inflates below-1% g0 and caps at 1%/wk', () => {
+  assert.strictEqual(TAPER_HALF_LIFE_WEEKS, 13);
+  assert.strictEqual(TAPER_GROWTH_FLOOR, 0.01);
+  assert.strictEqual(growthFloor(0.116616), 0.01);
+  assert.strictEqual(growthFloor(0.005), 0.005);
+  assert.strictEqual(growthFloor(0), 0);
+});
+
+test('taperedWeeklyRate decays excess growth with 13-week half-life', () => {
+  const g0 = 0.116616;
+  assert.strictEqual(taperedWeeklyRate(g0, 0), 0.116616);
+  // At w=13, excess halves: 0.01 + (0.116616-0.01)/2
+  const at13 = taperedWeeklyRate(g0, 13);
+  assert.ok(Math.abs(at13 - (0.01 + (g0 - 0.01) * 0.5)) < 1e-6);
+  // At w=104, nearly at floor
+  const at104 = taperedWeeklyRate(g0, 104);
+  assert.ok(at104 > 0.01 && at104 < 0.011);
+  assert.ok(at104 < at13);
+  assert.ok(at13 < g0);
+});
+
+test('projectGrowth tapers WoW week-by-week across 6/12/18/24 months', () => {
   const weeklyRate = 0.052;
   const milestones = projectGrowth({
     fleet: 1000,
@@ -237,18 +263,28 @@ test('projectGrowth compounds weekly across 6/12/18/24 months', () => {
   assert.strictEqual(milestones[1].weeks, 52);
   assert.strictEqual(milestones[2].weeks, 78);
   assert.strictEqual(milestones[3].weeks, 104);
-  assert.strictEqual(
-    milestones[0].fleet,
-    Math.round(1000 * Math.pow(1 + weeklyRate, 26))
-  );
-  assert.strictEqual(
-    milestones[3].fleet,
-    Math.round(1000 * Math.pow(1 + weeklyRate, 104))
-  );
+
+  // Manual week-by-week reference (same formula as buildTaperedSeries).
+  const series = buildTaperedSeries({
+    fleet: 1000,
+    g0: weeklyRate,
+    weeks: 104,
+    milesPerDay: 100,
+    usdPerMile: 2,
+  });
+  assert.strictEqual(milestones[0].fleet, series[26].fleet);
+  assert.strictEqual(milestones[3].fleet, series[104].fleet);
+  // Tapered fleet must be well below constant-compound explosion.
+  const constant104 = Math.round(1000 * Math.pow(1 + weeklyRate, 104));
+  assert.ok(milestones[3].fleet < constant104);
   assert.strictEqual(milestones[0].annualCash, milestones[0].fleet * 100 * 2 * 365);
-  assert.strictEqual(milestones[0].weeklyRate, weeklyRate);
+  // Milestone weeklyRate is the tapered rate at that week, not constant g0.
+  assert.strictEqual(milestones[0].weeklyRate, series[26].weeklyRate);
+  assert.ok(milestones[0].weeklyRate < weeklyRate);
+  assert.ok(milestones[3].weeklyRate < milestones[0].weeklyRate);
+  assert.ok(milestones[0].g0 === weeklyRate || Math.abs(milestones[0].g0 - weeklyRate) < 1e-9);
+  assert.strictEqual(milestones[0].gFloor, 0.01);
   assert.ok(milestones[0].monthlyRateEquivalent > 0);
-  assert.ok(milestones[0].annualizedRate > milestones[0].monthlyRateEquivalent);
 });
 
 test('projectGrowth still accepts legacy monthlyRate (converted to weekly)', () => {
@@ -258,10 +294,13 @@ test('projectGrowth still accepts legacy monthlyRate (converted to weekly)', () 
     milesPerDay: 100,
   });
   const expectedWeekly = Math.pow(1.25, 12 / 52) - 1;
-  assert.strictEqual(
-    milestones[0].fleet,
-    Math.round(1000 * Math.pow(1 + expectedWeekly, 26))
-  );
+  const series = buildTaperedSeries({
+    fleet: 1000,
+    g0: expectedWeekly,
+    weeks: 26,
+    milesPerDay: 100,
+  });
+  assert.strictEqual(milestones[0].fleet, series[26].fleet);
 });
 
 test('weekly ↔ monthly/annualized equivalents are consistent', () => {
@@ -351,8 +390,10 @@ test('buildSnapshotFromLive wires Tesla cross-check into cash defaults', () => {
   assert.strictEqual(snap.cash.usdPerMile, 2);
   assert.ok(/tesla\.com\/robotaxi/i.test(snap.source.notes));
   assert.ok(snap.source.feeds.includes(TESLA_ROBOTAXI_URL));
-  assert.strictEqual(snap.projections.compounding, 'weekly');
+  assert.strictEqual(snap.projections.compounding, 'weekly_tapered');
   assert.strictEqual(snap.projections.defaultScenario, 'observed');
+  assert.strictEqual(snap.projections.taper.halfLifeWeeks, 13);
+  assert.strictEqual(snap.projections.taper.growthFloor, 0.01);
   assert.strictEqual(snap.projections.scenarios.base.milestones[0].months, 6);
   assert.strictEqual(snap.projections.scenarios.base.milestones[0].weeks, 26);
   assert.strictEqual(snap.projections.scenarios.base.milestones.length, 4);
@@ -368,12 +409,20 @@ test('buildSnapshotFromLive wires Tesla cross-check into cash defaults', () => {
   assert.strictEqual(snap.projections.observed.weeklyRate, snap.projections.observedWeeklyGrowth);
   assert.strictEqual(snap.projections.observed.milestones.length, 4);
   assert.strictEqual(snap.projections.observed.milestones[3].months, 24);
-  // Observed rate must drive the observed milestone fleet (not a hardcoded scenario preset).
+  // Observed g0 drives a tapered series (not constant compound).
   const m24 = snap.projections.observed.milestones[3];
-  const expectedFleet = Math.round(
+  const series = buildTaperedSeries({
+    fleet: snap.fleet.tracked,
+    g0: snap.projections.observedWeeklyGrowth,
+    weeks: 104,
+    milesPerDay: snap.rates.defaultMilesPerDay,
+  });
+  assert.strictEqual(m24.fleet, series[104].fleet);
+  assert.strictEqual(m24.weeklyRate, series[104].weeklyRate);
+  const constant104 = Math.round(
     snap.fleet.tracked * Math.pow(1 + snap.projections.observedWeeklyGrowth, 104)
   );
-  assert.strictEqual(m24.fleet, expectedFleet);
+  assert.ok(m24.fleet < constant104);
 });
 
 test('buildSnapshotFromLive grows tracked with a newer TxDMV point', () => {
@@ -397,7 +446,7 @@ test('buildSnapshotFromLive grows tracked with a newer TxDMV point', () => {
 
 test('live seed snapshot file matches Tesla cross-check invariants', () => {
   const seeded = require('../static/data/robotaxi-cash.json');
-  assert.ok(Number(seeded.schemaVersion) >= 3);
+  assert.ok(Number(seeded.schemaVersion) >= 4);
   assert.strictEqual(seeded.fleet.tracked, 3451);
   assert.strictEqual(seeded.fleet.texasDmv, 2862);
   assert.strictEqual(seeded.teslaOfficial.cumulativeMiles, 18022972);
@@ -413,8 +462,9 @@ test('live seed snapshot file matches Tesla cross-check invariants', () => {
     seeded.fleet.markets.reduce((s, m) => s + m.tracked, 0),
     3451
   );
-  // Observed WoW from TxDMV history drives the default 24-month projection.
+  // Observed WoW from TxDMV history drives the tapered 24-month projection.
   assert.strictEqual(seeded.projections.defaultScenario, 'observed');
+  assert.strictEqual(seeded.projections.compounding, 'weekly_tapered');
   assert.ok(seeded.projections.observedWeeklyGrowth > 0);
   assert.ok(seeded.projections.observed);
   assert.strictEqual(
@@ -422,13 +472,24 @@ test('live seed snapshot file matches Tesla cross-check invariants', () => {
     seeded.projections.observedWeeklyGrowth
   );
   assert.strictEqual(seeded.projections.observed.milestones.length, 4);
+  const series = buildTaperedSeries({
+    fleet: seeded.fleet.tracked,
+    g0: seeded.projections.observedWeeklyGrowth,
+    weeks: 104,
+    milesPerDay: seeded.cash.milesPerDay,
+  });
+  for (const m of seeded.projections.observed.milestones) {
+    assert.strictEqual(m.fleet, series[m.weeks].fleet);
+    assert.strictEqual(m.weeklyRate, series[m.weeks].weeklyRate);
+    assert.strictEqual(m.annualCash, series[m.weeks].annualCash);
+  }
   const m24 = seeded.projections.observed.milestones[3];
   assert.strictEqual(m24.months, 24);
-  assert.strictEqual(
-    m24.fleet,
-    Math.round(
-      seeded.fleet.tracked * Math.pow(1 + seeded.projections.observedWeeklyGrowth, 104)
-    )
+  assert.ok(
+    m24.fleet <
+      Math.round(
+        seeded.fleet.tracked * Math.pow(1 + seeded.projections.observedWeeklyGrowth, 104)
+      )
   );
 });
 

@@ -45,7 +45,7 @@ const KEY_TESLA_MILES_HISTORY = 'robotaxi-tesla-miles-history-v3';
  */
 const KEY_FLEET_BASELINE_OVERRIDE = 'robotaxi-fleet-baseline-override-v3';
 /** Snapshots below this version are treated as missing (forces rebuild). */
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 /**
  * National tracked-fleet baseline calibrated to Robotaxi Tracker's U.S. count
@@ -95,6 +95,14 @@ const GROWTH_SCENARIOS = {
 /** Projection horizons: months → compounding weeks. */
 const PROJECTION_MONTHS = [6, 12, 18, 24];
 const PROJECTION_WEEKS_BY_MONTH = { 6: 26, 12: 52, 18: 78, 24: 104 };
+
+/**
+ * Tapered WoW model: excess growth above a mature floor halves each quarter.
+ * g(w) = gFloor + (g0 - gFloor) * 0.5^(w / H), then fleet(w) = fleet(w-1) * (1 + g(w)).
+ */
+const TAPER_HALF_LIFE_WEEKS = 13;
+/** Mature floor: 1.0%/wk. Never raised above g0 (if g0 is already below 1%, floor = g0). */
+const TAPER_GROWTH_FLOOR = 0.01;
 
 /** Seeded city breakdown from Robotaxi Tracker public pages (Dec 8, 2026 snapshot). */
 const SEED_MARKETS = [
@@ -589,22 +597,101 @@ function weeklyToAnnualized(weeklyRate) {
 }
 
 /**
- * Project fleet + cash for +6 / +12 / +18 / +24 months.
- * Compounds weekly: fleet * (1 + weeklyRate)^weeks, where
- * 6/12/18/24 months = 26 / 52 / 78 / 104 weeks.
+ * Mature growth floor for the tapered model: min(1%/wk, g0).
+ * Never inflates growth when observed g0 is already below 1%/wk.
+ */
+function growthFloor(g0) {
+  const g = Number(g0);
+  if (!Number.isFinite(g) || g < 0) return 0;
+  return Math.min(TAPER_GROWTH_FLOOR, g);
+}
+
+/**
+ * Week-w tapered WoW rate.
+ * g(w) = gFloor + (g0 - gFloor) * 0.5^(w / 13)
+ * For w = 0 (now), returns g0 (no step applied yet).
+ */
+function taperedWeeklyRate(g0, week, { halfLife = TAPER_HALF_LIFE_WEEKS } = {}) {
+  const g = Number(g0);
+  if (!Number.isFinite(g) || g <= -1) {
+    throw new Error('g0 must be > -1');
+  }
+  const w = Number(week);
+  if (!Number.isFinite(w) || w < 0) {
+    throw new Error('week must be a non-negative number');
+  }
+  if (w === 0) return roundRate(g);
+  const floor = growthFloor(g);
+  const H = Number(halfLife) > 0 ? Number(halfLife) : TAPER_HALF_LIFE_WEEKS;
+  return roundRate(floor + (g - floor) * Math.pow(0.5, w / H));
+}
+
+/**
+ * Build week-by-week tapered fleet + cash series for weeks 0..weeksInclusive.
+ * Compounds with the tapered rate at each step w = 1..N:
+ *   fleet(w) = fleet(w-1) * (1 + g(w))
+ */
+function buildTaperedSeries({
+  fleet,
+  g0,
+  weeks = 104,
+  milesPerDay = DEFAULT_MILES_PER_DAY,
+  usdPerMile = USD_PER_MILE,
+  halfLife = TAPER_HALF_LIFE_WEEKS,
+} = {}) {
+  const f0 = Math.max(0, Number(fleet) || 0);
+  const gStart = Number(g0);
+  if (!Number.isFinite(gStart) || gStart <= -1) {
+    throw new Error('g0 must be > -1');
+  }
+  const n = Math.max(0, Math.round(Number(weeks) || 0));
+  const floor = growthFloor(gStart);
+  const H = Number(halfLife) > 0 ? Number(halfLife) : TAPER_HALF_LIFE_WEEKS;
+  const out = [];
+  let f = f0;
+  for (let w = 0; w <= n; w += 1) {
+    if (w > 0) {
+      const g = floor + (gStart - floor) * Math.pow(0.5, w / H);
+      f *= 1 + g;
+    }
+    const fleetRounded = Math.round(f);
+    const cash = computeCashMetrics({
+      fleet: fleetRounded,
+      milesPerDay,
+      usdPerMile,
+    });
+    const rateAtWeek = w === 0 ? gStart : floor + (gStart - floor) * Math.pow(0.5, w / H);
+    out.push({
+      week: w,
+      fleet: fleetRounded,
+      fleetExact: f,
+      weeklyRate: roundRate(rateAtWeek),
+      dailyCash: cash.dailyCash,
+      monthlyCash: cash.monthlyCash,
+      annualCash: cash.annualCash,
+    });
+  }
+  return out;
+}
+
+/**
+ * Project fleet + cash for +6 / +12 / +18 / +24 months with tapered WoW growth.
+ * g0 is the observed (or scenario) starting weekly rate; it decays toward gFloor
+ * with a 13-week half-life on the excess above the floor.
  *
- * Accepts `weeklyRate` (preferred) or legacy `monthlyRate` (converted).
+ * Accepts `weeklyRate` / `g0` (preferred) or legacy `monthlyRate` (converted).
  */
 function projectGrowth({
   fleet,
   months = PROJECTION_MONTHS,
   weeklyRate,
+  g0,
   monthlyRate,
   milesPerDay = DEFAULT_MILES_PER_DAY,
   usdPerMile = USD_PER_MILE,
+  halfLife = TAPER_HALF_LIFE_WEEKS,
 }) {
-  const f0 = Math.max(0, Number(fleet) || 0);
-  let r = Number(weeklyRate);
+  let r = Number(g0 != null ? g0 : weeklyRate);
   if (!Number.isFinite(r) && Number.isFinite(Number(monthlyRate))) {
     // Legacy: convert monthly compound → equivalent weekly compound.
     r = Math.pow(1 + Number(monthlyRate), 12 / 52) - 1;
@@ -612,28 +699,36 @@ function projectGrowth({
   if (!Number.isFinite(r) || r <= -1) {
     throw new Error('weeklyRate must be > -1');
   }
-  const monthlyEq = weeklyToMonthlyEquivalent(r);
-  const annualEq = weeklyToAnnualized(r);
+  const floor = growthFloor(r);
+  const maxWeeks = Math.max(...months.map((m) => monthsToWeeks(m)), 0);
+  const series = buildTaperedSeries({
+    fleet,
+    g0: r,
+    weeks: maxWeeks,
+    milesPerDay,
+    usdPerMile,
+    halfLife,
+  });
   return months.map((m) => {
     const weeks = monthsToWeeks(m);
-    const fleetRounded = Math.round(f0 * Math.pow(1 + r, weeks));
-    const cash = computeCashMetrics({
-      fleet: fleetRounded,
-      milesPerDay,
-      usdPerMile,
-    });
+    const point = series[weeks] || series[series.length - 1];
+    const rateAtMilestone = point.weeklyRate;
     return {
       months: m,
       weeks,
-      fleet: fleetRounded,
-      weeklyRate: roundRate(r),
-      monthlyRateEquivalent: monthlyEq,
-      annualizedRate: annualEq,
-      // Keep monthlyRate alias for older UI/clients (equivalent, not monthly compound steps).
-      monthlyRate: monthlyEq,
-      dailyCash: cash.dailyCash,
-      monthlyCash: cash.monthlyCash,
-      annualCash: cash.annualCash,
+      fleet: point.fleet,
+      // Tapered WoW % at this milestone (not the constant starting g0).
+      weeklyRate: rateAtMilestone,
+      g0: roundRate(r),
+      gFloor: roundRate(floor),
+      halfLifeWeeks: halfLife,
+      monthlyRateEquivalent: weeklyToMonthlyEquivalent(rateAtMilestone),
+      annualizedRate: weeklyToAnnualized(rateAtMilestone),
+      // Keep monthlyRate alias for older UI/clients (equivalent of the tapered rate).
+      monthlyRate: weeklyToMonthlyEquivalent(rateAtMilestone),
+      dailyCash: point.dailyCash,
+      monthlyCash: point.monthlyCash,
+      annualCash: point.annualCash,
     };
   });
 }
@@ -645,6 +740,9 @@ function buildScenarioProjections(fleet, milesPerDay = DEFAULT_MILES_PER_DAY) {
     scenarios[key] = {
       ...sc,
       weeklyRate,
+      g0: weeklyRate,
+      gFloor: growthFloor(weeklyRate),
+      halfLifeWeeks: TAPER_HALF_LIFE_WEEKS,
       monthlyRateEquivalent: weeklyToMonthlyEquivalent(weeklyRate),
       annualizedRate: weeklyToAnnualized(weeklyRate),
       // Alias so older clients reading monthlyRate still get a sensible equivalent.
@@ -657,6 +755,27 @@ function buildScenarioProjections(fleet, milesPerDay = DEFAULT_MILES_PER_DAY) {
     };
   }
   return scenarios;
+}
+
+function buildObservedProjection(fleet, observedWeekly, milesPerDay = DEFAULT_MILES_PER_DAY) {
+  if (observedWeekly == null || !Number.isFinite(Number(observedWeekly))) return null;
+  const g0 = Number(observedWeekly);
+  return {
+    id: 'observed',
+    label: 'Actual WoW (tapered)',
+    weeklyRate: g0,
+    g0: roundRate(g0),
+    gFloor: roundRate(growthFloor(g0)),
+    halfLifeWeeks: TAPER_HALF_LIFE_WEEKS,
+    monthlyRateEquivalent: weeklyToMonthlyEquivalent(g0),
+    annualizedRate: weeklyToAnnualized(g0),
+    monthlyRate: weeklyToMonthlyEquivalent(g0),
+    milestones: projectGrowth({
+      fleet,
+      g0,
+      milesPerDay,
+    }),
+  };
 }
 
 /** ISO week key (YYYY-Www) from an ISO timestamp — groups same-calendar-week readings. */
@@ -1070,22 +1189,11 @@ function buildSnapshotFromLive({
       ? weeklyToMonthlyEquivalent(observedWeekly)
       : estimateMonthlyGrowthFromHistory(history);
   const projections = buildScenarioProjections(fleetForCash, milesPerDay);
-  const observedProjection =
-    observedWeekly != null
-      ? {
-          id: 'observed',
-          label: 'Actual WoW (sources)',
-          weeklyRate: observedWeekly,
-          monthlyRateEquivalent: weeklyToMonthlyEquivalent(observedWeekly),
-          annualizedRate: weeklyToAnnualized(observedWeekly),
-          monthlyRate: weeklyToMonthlyEquivalent(observedWeekly),
-          milestones: projectGrowth({
-            fleet: fleetForCash,
-            weeklyRate: observedWeekly,
-            milesPerDay,
-          }),
-        }
-      : null;
+  const observedProjection = buildObservedProjection(
+    fleetForCash,
+    observedWeekly,
+    milesPerDay
+  );
 
   // Chart series: historical TxDMV + optional tracked marker
   const series = history.map((p) => ({
@@ -1159,16 +1267,24 @@ function buildSnapshotFromLive({
     },
     projections: {
       defaultScenario: 'observed',
-      compounding: 'weekly',
+      compounding: 'weekly_tapered',
       milestonesMonths: PROJECTION_MONTHS.slice(),
       weeksPerMilestone: { ...PROJECTION_WEEKS_BY_MONTH },
       observedWeeklyGrowth: observedWeekly,
+      taper: {
+        halfLifeWeeks: TAPER_HALF_LIFE_WEEKS,
+        growthFloor: TAPER_GROWTH_FLOOR,
+        g0: observedWeekly,
+        gFloor: observedWeekly != null ? growthFloor(observedWeekly) : null,
+        formula: 'g(w) = gFloor + (g0 - gFloor) * 0.5^(w / 13); fleet(w) = fleet(w-1) * (1 + g(w))',
+      },
       observed: observedProjection,
       scenarios: projections,
       explanation:
-        '24-month projections compound weekly at the actual observed week-over-week fleet growth rate ' +
-        'computed from Robotaxi Tracker TxDMV history (geometric mean of consecutive ISO-week samples): ' +
-        'fleet × (1 + observedWoW)^weeks, with 6 / 12 / 18 / 24 months = 26 / 52 / 78 / 104 weeks. ' +
+        '24-month projections start from the actual observed week-over-week fleet growth rate ' +
+        '(geometric mean of consecutive ISO-week TxDMV samples) and taper toward a 1%/wk mature floor: ' +
+        'excess growth above the floor halves every 13 weeks (1 quarter). ' +
+        'fleet(w) = fleet(w-1) × (1 + g(w)) for w = 1..104; milestones at 26 / 52 / 78 / 104 weeks. ' +
         'Revenue run rate = fleet × Tesla-cross-checked mi/robotaxi/day × $2/mile × 365.',
     },
   };
@@ -1446,21 +1562,24 @@ async function applyFleetPush(event, payload) {
     });
     snapshot.projections.scenarios = buildScenarioProjections(payload.fleetTracked, milesPerDay);
     const obsRate = snapshot.projections.observedWeeklyGrowth;
-    if (obsRate != null && Number.isFinite(Number(obsRate))) {
-      const r = Number(obsRate);
-      snapshot.projections.observed = {
-        id: 'observed',
-        label: 'Actual WoW (sources)',
-        weeklyRate: r,
-        monthlyRateEquivalent: weeklyToMonthlyEquivalent(r),
-        annualizedRate: weeklyToAnnualized(r),
-        monthlyRate: weeklyToMonthlyEquivalent(r),
-        milestones: projectGrowth({
-          fleet: payload.fleetTracked,
-          weeklyRate: r,
-          milesPerDay,
-        }),
-      };
+    snapshot.projections.observed = buildObservedProjection(
+      payload.fleetTracked,
+      obsRate,
+      milesPerDay
+    );
+    snapshot.projections.compounding = 'weekly_tapered';
+    snapshot.projections.taper = {
+      halfLifeWeeks: TAPER_HALF_LIFE_WEEKS,
+      growthFloor: TAPER_GROWTH_FLOOR,
+      g0: obsRate != null && Number.isFinite(Number(obsRate)) ? Number(obsRate) : null,
+      gFloor:
+        obsRate != null && Number.isFinite(Number(obsRate))
+          ? growthFloor(Number(obsRate))
+          : null,
+      formula:
+        'g(w) = gFloor + (g0 - gFloor) * 0.5^(w / 13); fleet(w) = fleet(w-1) * (1 + g(w))',
+    };
+    if (snapshot.projections.observed) {
       snapshot.projections.defaultScenario = 'observed';
     }
   }
@@ -1583,6 +1702,8 @@ module.exports = {
   GROWTH_SCENARIOS,
   PROJECTION_MONTHS,
   PROJECTION_WEEKS_BY_MONTH,
+  TAPER_HALF_LIFE_WEEKS,
+  TAPER_GROWTH_FLOOR,
   SEED_MARKETS,
   SEED_MILES,
   jsonResponse,
@@ -1607,8 +1728,12 @@ module.exports = {
   monthsToWeeks,
   weeklyToMonthlyEquivalent,
   weeklyToAnnualized,
+  growthFloor,
+  taperedWeeklyRate,
+  buildTaperedSeries,
   projectGrowth,
   buildScenarioProjections,
+  buildObservedProjection,
   estimateWeeklyGrowthFromHistory,
   estimateMonthlyGrowthFromHistory,
   weeklyFleetSamples,

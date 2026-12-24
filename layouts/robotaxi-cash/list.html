@@ -37,8 +37,9 @@
         <div class="rtx-stage-head">
             <h2>24-month projection</h2>
             <p>
-                Fleet compounds weekly at the <strong>actual observed WoW rate</strong>
-                (<span data-rtx="observed-weekly-inline">—</span>).
+                Starts at the observed <strong><span data-rtx="observed-weekly-inline">—</span></strong>
+                and tapers toward <span data-rtx="taper-floor">1.0</span>%/wk
+                (excess growth halves each quarter).
                 Revenue = fleet × <span data-rtx="mpd-label">86.3</span> mi/robotaxi/day × $2.
             </p>
         </div>
@@ -62,7 +63,7 @@
                 <div class="rtx-milestone-when">+6 months</div>
                 <div class="rtx-milestone-fleet"><span data-rtx="m6-fleet">—</span></div>
                 <div class="rtx-milestone-cash">$<span data-rtx="m6-annual">—</span></div>
-                <p class="rtx-milestone-sub"><span data-rtx="m6-daily">—</span> / day</p>
+                <p class="rtx-milestone-sub"><span data-rtx="m6-daily">—</span> / day · <span data-rtx="m6-wow">—</span></p>
             </article>
         </div>
         <div class="col-md-6 col-xl-3">
@@ -70,7 +71,7 @@
                 <div class="rtx-milestone-when">+12 months</div>
                 <div class="rtx-milestone-fleet"><span data-rtx="m12-fleet">—</span></div>
                 <div class="rtx-milestone-cash">$<span data-rtx="m12-annual">—</span></div>
-                <p class="rtx-milestone-sub"><span data-rtx="m12-daily">—</span> / day</p>
+                <p class="rtx-milestone-sub"><span data-rtx="m12-daily">—</span> / day · <span data-rtx="m12-wow">—</span></p>
             </article>
         </div>
         <div class="col-md-6 col-xl-3">
@@ -78,7 +79,7 @@
                 <div class="rtx-milestone-when">+18 months</div>
                 <div class="rtx-milestone-fleet"><span data-rtx="m18-fleet">—</span></div>
                 <div class="rtx-milestone-cash">$<span data-rtx="m18-annual">—</span></div>
-                <p class="rtx-milestone-sub"><span data-rtx="m18-daily">—</span> / day</p>
+                <p class="rtx-milestone-sub"><span data-rtx="m18-daily">—</span> / day · <span data-rtx="m18-wow">—</span></p>
             </article>
         </div>
         <div class="col-md-6 col-xl-3">
@@ -86,7 +87,7 @@
                 <div class="rtx-milestone-when">+24 months</div>
                 <div class="rtx-milestone-fleet"><span data-rtx="m24-fleet">—</span></div>
                 <div class="rtx-milestone-cash">$<span data-rtx="m24-annual">—</span></div>
-                <p class="rtx-milestone-sub"><span data-rtx="m24-daily">—</span> / day</p>
+                <p class="rtx-milestone-sub"><span data-rtx="m24-daily">—</span> / day · <span data-rtx="m24-wow">—</span></p>
             </article>
         </div>
     </div>
@@ -105,5 +106,5 @@
 {{ end }}
 
 {{ define "scripts" }}
-<script src="/js/robotaxi-cash.js?v=5" defer></script>
+<script src="/js/robotaxi-cash.js?v=6" defer></script>
 {{ end }}
