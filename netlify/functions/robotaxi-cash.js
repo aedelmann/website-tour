@@ -8,6 +8,7 @@
 const {
   fetchLiveSnapshot,
   getSnapshot,
+  isCurrentSchema,
   jsonResponse,
   loadStaticFallback,
   setSnapshot,
@@ -21,6 +22,7 @@ const STALE_MS = 36 * 60 * 60 * 1000; // refresh if older than 36h
 
 function isStale(snapshot) {
   if (!snapshot || !snapshot.updatedAt) return true;
+  if (!isCurrentSchema(snapshot)) return true;
   const t = Date.parse(snapshot.updatedAt);
   if (Number.isNaN(t)) return true;
   return Date.now() - t > STALE_MS;
@@ -64,7 +66,7 @@ exports.handler = async (event) => {
 
   // Stale or missing Blobs — try a live fetch so first deploy still works.
   try {
-    const fresh = await fetchLiveSnapshot();
+    const fresh = await fetchLiveSnapshot(event);
     try {
       await setSnapshot(event, fresh);
     } catch (_) {

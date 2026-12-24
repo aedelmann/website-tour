@@ -2254,6 +2254,104 @@ footer hr {
 
 .rtx-url { color: var(--text-muted); word-break: break-all; }
 
+.rtx-crosscheck {
+    border-color: rgba(13, 148, 136, 0.28);
+    background:
+        linear-gradient(145deg, rgba(13, 148, 136, 0.08), rgba(255, 255, 255, 0.96)),
+        radial-gradient(ellipse at 100% 0%, rgba(180, 83, 9, 0.06), transparent 55%);
+}
+
+.rtx-cross-stat {
+    height: 100%;
+    padding: 1rem 1.05rem;
+    border-radius: var(--radius-md, 12px);
+    background: rgba(255, 255, 255, 0.72);
+    border: 1px solid rgba(28, 25, 23, 0.06);
+}
+
+.rtx-cross-stat-label {
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin-bottom: 0.4rem;
+}
+
+.rtx-cross-stat-value {
+    font-family: var(--font-serif);
+    font-size: clamp(1.45rem, 3vw, 1.85rem);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+    color: #134e4a;
+}
+
+.rtx-cross-stat-note {
+    margin-top: 0.4rem;
+    font-size: 0.84rem;
+    color: var(--text-muted);
+}
+
+.rtx-cross-sources {
+    margin-top: 1.1rem;
+    font-size: 0.88rem;
+    color: var(--text-muted);
+}
+
+.rtx-cross-sources a {
+    color: var(--accent);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.rtx-util-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.55rem 0.75rem;
+    margin-bottom: 0.85rem;
+}
+
+.rtx-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.28rem 0.65rem;
+    border-radius: 6px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: #134e4a;
+    background: rgba(13, 148, 136, 0.12);
+    border: 1px solid rgba(13, 148, 136, 0.22);
+}
+
+.rtx-badge.is-custom {
+    color: #92400e;
+    background: rgba(180, 83, 9, 0.1);
+    border-color: rgba(180, 83, 9, 0.22);
+}
+
+.rtx-reset {
+    appearance: none;
+    border: 1px solid rgba(28, 25, 23, 0.14);
+    background: #fff;
+    color: var(--text);
+    font-size: 0.78rem;
+    font-weight: 600;
+    padding: 0.28rem 0.65rem;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.rtx-reset:hover {
+    border-color: rgba(13, 148, 136, 0.45);
+    color: #0f766e;
+}
+
 @media (max-width: 991px) {
     .rtx-hero { min-height: 320px; padding-top: 3.5rem; }
     .rtx-market-row { grid-template-columns: 5.5rem 1fr 3rem; }

@@ -1,10 +1,14 @@
 /**
  * Tesla Robotaxi cash helpers.
- * Source: Robotaxi Tracker (https://robotaxitracker.com) — attribution required.
+ * Sources:
+ *   - Robotaxi Tracker (https://robotaxitracker.com) — fleet / TxDMV (attribution required)
+ *   - Tesla official (https://www.tesla.com/robotaxi) — cumulative autonomous miles
  *
  * Live sync prefers documented public feeds that work from hosting networks
  * (updates RSS for Texas DMV Tesla registrations). App-only /v1/api JSON is
- * attempted when available but often blocked from datacenter IPs.
+ * attempted when available but often blocked from datacenter IPs. Tesla's
+ * official miles counter API is preferred when reachable; HTML parse + static
+ * seed cover Akamai blocks from serverless IPs.
  */
 
 const { connectLambda, getStore } = require('@netlify/blobs');
@@ -16,18 +20,59 @@ const UPDATES_RSS = `${SOURCE_HOME}/updates/rss.xml`;
 const NEWS_RSS = `${SOURCE_HOME}/news/rss.xml`;
 const LLMS_TXT = `${SOURCE_HOME}/llms.txt`;
 
+const TESLA_ROBOTAXI_URL = 'https://www.tesla.com/robotaxi';
+const TESLA_COUNTER_API = 'https://www.tesla.com/cuaverse/api/fsd/robotaxi-counter-params';
+
 /** Headline revenue rate the page is built around. */
 const USD_PER_MILE = 2;
 
 /**
- * Default utilization when converting fleet → miles.
- * Grounded in Tesla's mid-Oct 2026 weekly pace (~558k miles / ~week) vs
- * then-active fleet scale (~100 mi / robotaxi / day).
+ * Fallback utilization when Tesla official miles are unavailable.
+ * Prefer the cross-checked implied miles/robotaxi/day once Tesla data is present.
  */
 const DEFAULT_MILES_PER_DAY = 100;
 
 const BLOB_STORE = 'tesla';
-const KEY_SNAPSHOT = 'robotaxi-cash';
+/** Bumped key so production immediately serves Tesla-cross-checked numbers. */
+const KEY_SNAPSHOT = 'robotaxi-cash-v3';
+/** Rolling official miles readings (timestamp, cumulativeMiles). */
+const KEY_TESLA_MILES_HISTORY = 'robotaxi-tesla-miles-history-v3';
+/** Snapshots below this version are treated as missing (forces rebuild). */
+const SCHEMA_VERSION = 3;
+
+/**
+ * National tracked-fleet baseline calibrated to Robotaxi Tracker's U.S. count
+ * when Texas DMV Tesla registrations were 2,862. Live JSON APIs are behind
+ * Cloudflare from hosting IPs, so daily sync advances this baseline with the
+ * public TxDMV RSS feed instead of re-deriving from the old city seed.
+ */
+const BASELINE_TEXAS_DMV = 2862;
+const BASELINE_TRACKED = 3451;
+
+/**
+ * Seeded Tesla.com official cumulative autonomous miles (Dec 24, 2026).
+ * Used when live fetch is blocked and as the Day-1 history anchor.
+ */
+const TESLA_OFFICIAL_SEED = {
+  cumulativeMiles: 18022972,
+  at: '2026-12-24T00:00:00.000Z',
+  source: 'seed',
+  sourceUrl: TESLA_ROBOTAXI_URL,
+};
+
+/** Historical milestones for Day-1 pace until consecutive Tesla snapshots exist. */
+const TESLA_MILES_MILESTONES = [
+  {
+    at: '2026-11-17T00:00:00.000Z',
+    cumulativeMiles: 7000000,
+    label: 'Robotaxi Tracker estimate (~7M by Nov 17, 2026)',
+  },
+  {
+    at: '2026-10-18T00:00:00.000Z',
+    cumulativeMiles: 3112541,
+    label: 'Tesla Robotaxi Safety Report (via Robotaxi Tracker, through Oct 18, 2026)',
+  },
+];
 
 /** Scenario monthly growth rates for 6 / 12 / 18 month projections. */
 const GROWTH_SCENARIOS = {
@@ -47,6 +92,11 @@ const SEED_MARKETS = [
   { name: 'Miami', slug: 'miami', tracked: 21 },
   { name: 'Orlando', slug: 'orlando', tracked: 15 },
 ];
+
+const OTHER_US_MARKET = {
+  name: 'Other U.S. markets (CA/AZ/etc.)',
+  slug: 'other-us',
+};
 
 /** Tesla Robotaxi Safety Report (via Robotaxi Tracker news, Oct 18, 2026 cutoff). */
 const SEED_MILES = {
@@ -82,12 +132,19 @@ function robotaxiStore(event) {
   return getStore({ name: BLOB_STORE });
 }
 
+function isCurrentSchema(snapshot) {
+  return Boolean(snapshot) && Number(snapshot.schemaVersion) >= SCHEMA_VERSION;
+}
+
 async function getSnapshot(event) {
   const store = robotaxiStore(event);
   const raw = await store.get(KEY_SNAPSHOT, { type: 'text' });
   if (!raw) return null;
   try {
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    // Reject stale schema so a leftover 2,117 blob cannot be served.
+    if (!isCurrentSchema(parsed)) return null;
+    return parsed;
   } catch {
     return null;
   }
@@ -95,7 +152,59 @@ async function getSnapshot(event) {
 
 async function setSnapshot(event, snapshot) {
   const store = robotaxiStore(event);
-  await store.set(KEY_SNAPSHOT, JSON.stringify(snapshot));
+  const withSchema = {
+    ...snapshot,
+    schemaVersion: SCHEMA_VERSION,
+  };
+  await store.set(KEY_SNAPSHOT, JSON.stringify(withSchema));
+}
+
+async function getTeslaMilesHistory(event) {
+  try {
+    const store = robotaxiStore(event);
+    const raw = await store.get(KEY_TESLA_MILES_HISTORY, { type: 'text' });
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : Array.isArray(parsed.readings) ? parsed.readings : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+async function setTeslaMilesHistory(event, readings) {
+  const store = robotaxiStore(event);
+  const cleaned = normalizeTeslaMilesHistory(readings);
+  await store.set(
+    KEY_TESLA_MILES_HISTORY,
+    JSON.stringify({ schemaVersion: SCHEMA_VERSION, readings: cleaned })
+  );
+  return cleaned;
+}
+
+function normalizeTeslaMilesHistory(readings) {
+  if (!Array.isArray(readings)) return [];
+  const byDay = new Map();
+  for (const r of readings) {
+    const miles = Number(r && r.cumulativeMiles);
+    const at = r && r.at ? new Date(r.at) : null;
+    if (!Number.isFinite(miles) || miles <= 0 || !at || Number.isNaN(at.getTime())) continue;
+    const day = at.toISOString().slice(0, 10);
+    const prev = byDay.get(day);
+    if (!prev || Date.parse(r.at) >= Date.parse(prev.at)) {
+      byDay.set(day, {
+        at: at.toISOString(),
+        cumulativeMiles: Math.round(miles),
+        source: r.source || null,
+      });
+    }
+  }
+  return Array.from(byDay.values())
+    .sort((a, b) => String(a.at).localeCompare(String(b.at)))
+    .slice(-400);
+}
+
+function mergeTeslaMilesReading(history, reading) {
+  return normalizeTeslaMilesHistory([...(Array.isArray(history) ? history : []), reading]);
 }
 
 function loadStaticFallback() {
@@ -334,44 +443,258 @@ function sumTracked(markets) {
 }
 
 /**
- * Build a full public snapshot from live RSS (+ optional API enrichment).
+ * Advance the national tracked fleet from the calibrated baseline as TxDMV moves.
+ * Additive keeps CA/AZ/etc. headroom stable: tracked - texasDmv = 589 at baseline.
+ */
+function trackedFleetFromTexasDmv(texasDmv) {
+  const dmv = Number(texasDmv);
+  if (!Number.isFinite(dmv) || dmv < 0) return BASELINE_TRACKED;
+  return Math.max(0, Math.round(BASELINE_TRACKED + (dmv - BASELINE_TEXAS_DMV)));
+}
+
+/**
+ * Distribute trackedFleet across known seed cities + an Other U.S. bucket so
+ * totals are transparent and always sum to the national tracked figure.
+ * Known cities scale to fill (trackedFleet - other), where other is the
+ * non-Texas national residual (stable under the additive baseline).
+ */
+function allocateMarkets(trackedFleet, texasDmv, seedMarkets = SEED_MARKETS) {
+  const target = Math.max(0, Math.round(Number(trackedFleet) || 0));
+  const dmv = Number.isFinite(Number(texasDmv)) ? Math.max(0, Math.round(Number(texasDmv))) : 0;
+  // Non-Texas residual: at baseline 3451 - 2862 = 589; stays flat under additive updates.
+  const otherFleet = Math.max(0, target - dmv);
+  const knownTarget = Math.max(0, target - otherFleet);
+  const seedSum = sumTracked(seedMarkets) || 1;
+  const scale = knownTarget / seedSum;
+  const markets = scaleMarkets(seedMarkets, scale);
+  // Absorb rounding drift into the largest known market so the table sums exactly.
+  const drift = knownTarget - sumTracked(markets);
+  if (drift !== 0 && markets.length) {
+    let largest = 0;
+    for (let i = 1; i < markets.length; i += 1) {
+      if (markets[i].tracked > markets[largest].tracked) largest = i;
+    }
+    markets[largest] = {
+      ...markets[largest],
+      tracked: Math.max(0, markets[largest].tracked + drift),
+    };
+  }
+  markets.push({
+    ...OTHER_US_MARKET,
+    tracked: otherFleet,
+  });
+  return markets;
+}
+
+/**
+ * Extrapolate Tesla's live counter from counter-params JSON.
+ * Displayed miles ≈ totalMiles + milesPerMs * (now - lastMileageHourUtc).
+ */
+function extrapolateTeslaCounter(data, at = new Date()) {
+  const total = Number(data && data.totalMiles);
+  if (!Number.isFinite(total) || total <= 0) return null;
+  const rate = Number(data.milesPerMs);
+  const last = data.lastMileageHourUtc ? Date.parse(data.lastMileageHourUtc) : NaN;
+  if (!Number.isFinite(rate) || !Number.isFinite(last)) return Math.round(total);
+  const ms = Math.max(0, at.getTime() - last);
+  return Math.round(total + rate * ms);
+}
+
+function parseTeslaCounterApiPayload(payload, at = new Date()) {
+  let data = payload;
+  if (typeof payload === 'string') {
+    try {
+      data = JSON.parse(payload);
+    } catch (_) {
+      return null;
+    }
+  }
+  if (!data || typeof data !== 'object') return null;
+  const body = data.data && typeof data.data === 'object' ? data.data : data;
+  const cumulativeMiles = extrapolateTeslaCounter(body, at);
+  if (cumulativeMiles == null) return null;
+  return {
+    cumulativeMiles,
+    at: at.toISOString(),
+    totalMiles: Number(body.totalMiles),
+    milesPerMs: Number(body.milesPerMs),
+    lastMileageHourUtc: body.lastMileageHourUtc || null,
+    source: 'api',
+    sourceUrl: TESLA_COUNTER_API,
+  };
+}
+
+/**
+ * Parse "Miles Driven Autonomously" from tesla.com/robotaxi HTML.
+ */
+function parseTeslaRobotaxiMilesHtml(html) {
+  if (!html) return null;
+  const text = stripHtml(html);
+  const m =
+    text.match(/([\d,]{7,})\s*Miles Driven Autonomously/i) ||
+    html.match(/([\d,]{7,})(?:\s*<[^>]+>\s*)*Miles Driven Autonomously/i);
+  if (!m) return null;
+  const n = Number(String(m[1]).replace(/,/g, ''));
+  return Number.isFinite(n) && n > 1000000 ? Math.round(n) : null;
+}
+
+/**
+ * Derive actual daily autonomous miles + implied miles/robotaxi/day.
+ * Prefers consecutive Tesla history readings; falls back to the newest
+ * historical milestone older than the current reading (Day-1 path).
+ */
+function computeTeslaMilesPace({
+  history = [],
+  current,
+  fleet,
+  milestones = TESLA_MILES_MILESTONES,
+  minSpanDays = 0.5,
+} = {}) {
+  if (!current || !Number.isFinite(Number(current.cumulativeMiles))) return null;
+  const currentMiles = Math.round(Number(current.cumulativeMiles));
+  const currentAt = current.at ? new Date(current.at) : new Date();
+  if (Number.isNaN(currentAt.getTime())) return null;
+
+  const readings = normalizeTeslaMilesHistory([
+    ...(Array.isArray(history) ? history : []),
+    { at: currentAt.toISOString(), cumulativeMiles: currentMiles, source: current.source },
+  ]);
+
+  let prior = null;
+  let method = null;
+  let label = null;
+
+  // Prefer previous live Tesla reading at least minSpanDays earlier.
+  for (let i = readings.length - 2; i >= 0; i -= 1) {
+    const cand = readings[i];
+    const t0 = Date.parse(cand.at);
+    const days = (currentAt.getTime() - t0) / 86400000;
+    if (days >= minSpanDays && cand.cumulativeMiles < currentMiles) {
+      prior = cand;
+      method = 'tesla_daily_delta';
+      label = 'Consecutive Tesla.com official miles readings';
+      break;
+    }
+  }
+
+  // Day-1: most recent milestone older than current.
+  if (!prior) {
+    const sorted = [...milestones].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+    for (const m of sorted) {
+      const t0 = Date.parse(m.at);
+      if (!(t0 < currentAt.getTime())) continue;
+      if (!(Number(m.cumulativeMiles) < currentMiles)) continue;
+      prior = {
+        at: new Date(t0).toISOString(),
+        cumulativeMiles: Math.round(Number(m.cumulativeMiles)),
+      };
+      method = 'milestone_delta';
+      label = m.label || 'Historical miles milestone';
+      break;
+    }
+  }
+
+  if (!prior) return null;
+
+  const days = (currentAt.getTime() - Date.parse(prior.at)) / 86400000;
+  if (!(days > 0)) return null;
+  const deltaMiles = currentMiles - prior.cumulativeMiles;
+  if (!(deltaMiles > 0)) return null;
+
+  const actualDailyMiles = deltaMiles / days;
+  const fleetN = Math.max(0, Number(fleet) || 0);
+  const impliedMilesPerRobotaxiDay =
+    fleetN > 0 ? actualDailyMiles / fleetN : null;
+
+  return {
+    method,
+    label,
+    fromAt: prior.at,
+    fromMiles: prior.cumulativeMiles,
+    toAt: currentAt.toISOString(),
+    toMiles: currentMiles,
+    deltaMiles: Math.round(deltaMiles),
+    spanDays: Math.round(days * 1000) / 1000,
+    actualDailyMiles: roundMoney(actualDailyMiles),
+    impliedMilesPerRobotaxiDay:
+      impliedMilesPerRobotaxiDay == null
+        ? null
+        : Math.round(impliedMilesPerRobotaxiDay * 10) / 10,
+  };
+}
+
+/**
+ * Build a full public snapshot from live RSS (+ optional API enrichment + Tesla miles).
  */
 function buildSnapshotFromLive({
   dmvHistory,
   expansions = [],
   fetchedAt = new Date().toISOString(),
   apiEnrichment = null,
+  teslaOfficial = null,
+  teslaMilesHistory = [],
 }) {
   const history = Array.isArray(dmvHistory) ? dmvHistory : [];
-  const latestDmv = history.length ? history[history.length - 1].to : null;
+  const latestDmv = history.length ? history[history.length - 1].to : BASELINE_TEXAS_DMV;
 
-  // Seed tracked city counts (Dec 8 public tracker page) scaled by TxDMV growth since then.
-  const seedDmv = 1958;
-  const seedTracked = sumTracked(SEED_MARKETS);
-  const scale =
-    latestDmv && seedDmv > 0 ? Math.max(0.5, Math.min(3, latestDmv / seedDmv)) : 1;
-  let markets = scaleMarkets(SEED_MARKETS, scale);
-  let trackedFleet = sumTracked(markets);
-  let trackedSource = 'scaled_seed';
+  // National tracked fleet: calibrated baseline (3,451 @ TxDMV 2,862), advanced
+  // daily with RSS — not re-derived from the Dec 8 city seed (that path produced 2,117).
+  let trackedFleet = trackedFleetFromTexasDmv(latestDmv);
+  let markets = allocateMarkets(trackedFleet, latestDmv);
+  let trackedSource = 'baseline_txdmv';
 
   if (apiEnrichment && Number.isFinite(apiEnrichment.trackedFleet) && apiEnrichment.trackedFleet > 0) {
     trackedFleet = apiEnrichment.trackedFleet;
     trackedSource = 'api';
     if (Array.isArray(apiEnrichment.markets) && apiEnrichment.markets.length) {
       markets = apiEnrichment.markets;
+    } else {
+      markets = allocateMarkets(trackedFleet, latestDmv);
     }
   }
 
   const fleetForCash = trackedFleet || latestDmv || 0;
+
+  const official =
+    teslaOfficial && Number.isFinite(Number(teslaOfficial.cumulativeMiles))
+      ? {
+          cumulativeMiles: Math.round(Number(teslaOfficial.cumulativeMiles)),
+          at: teslaOfficial.at || fetchedAt,
+          source: teslaOfficial.source || 'live',
+          sourceUrl: teslaOfficial.sourceUrl || TESLA_ROBOTAXI_URL,
+          totalMiles: teslaOfficial.totalMiles,
+          milesPerMs: teslaOfficial.milesPerMs,
+          lastMileageHourUtc: teslaOfficial.lastMileageHourUtc,
+        }
+      : { ...TESLA_OFFICIAL_SEED };
+
+  const milesHistory = mergeTeslaMilesReading(teslaMilesHistory, {
+    at: official.at,
+    cumulativeMiles: official.cumulativeMiles,
+    source: official.source,
+  });
+
+  const pace = computeTeslaMilesPace({
+    history: milesHistory,
+    current: official,
+    fleet: fleetForCash,
+  });
+
+  const milesPerDay =
+    pace && pace.impliedMilesPerRobotaxiDay != null && pace.impliedMilesPerRobotaxiDay > 0
+      ? pace.impliedMilesPerRobotaxiDay
+      : DEFAULT_MILES_PER_DAY;
+
+  const cumulativeForCash = official.cumulativeMiles;
   const cash = computeCashMetrics({
     fleet: fleetForCash,
-    milesPerDay: DEFAULT_MILES_PER_DAY,
+    milesPerDay,
     usdPerMile: USD_PER_MILE,
-    cumulativeMiles: SEED_MILES.estimatedCumulative,
+    cumulativeMiles: cumulativeForCash,
   });
 
   const observedMonthly = estimateMonthlyGrowthFromHistory(history);
-  const projections = buildScenarioProjections(fleetForCash, DEFAULT_MILES_PER_DAY);
+  const projections = buildScenarioProjections(fleetForCash, milesPerDay);
 
   // Chart series: historical TxDMV + optional tracked marker
   const series = history.map((p) => ({
@@ -382,59 +705,88 @@ function buildSnapshotFromLive({
 
   return {
     ok: true,
+    schemaVersion: SCHEMA_VERSION,
     updatedAt: fetchedAt,
     source: {
-      name: 'Robotaxi Tracker',
+      name: 'Robotaxi Tracker + Tesla',
       url: SOURCE_HOME,
-      attribution: 'Data and fleet figures from Robotaxi Tracker (https://robotaxitracker.com).',
-      feeds: [UPDATES_RSS, NEWS_RSS, LLMS_TXT],
+      attribution:
+        'Fleet figures from Robotaxi Tracker (https://robotaxitracker.com). ' +
+        'Official autonomous miles from Tesla (https://www.tesla.com/robotaxi).',
+      feeds: [UPDATES_RSS, NEWS_RSS, LLMS_TXT, TESLA_ROBOTAXI_URL, TESLA_COUNTER_API],
       notes:
-        'Texas DMV registrations are synced daily from the public updates feed. ' +
-        'Tracked in-service city counts start from a published Robotaxi Tracker snapshot and scale with TxDMV growth unless a live API enrichment is available. ' +
-        'Cash uses $2 USD per mile with an adjustable miles-per-robotaxi-per-day assumption.',
+        'National tracked fleet baseline (3,451) is calibrated to Robotaxi Tracker’s U.S. fleet count ' +
+        'at Texas DMV 2,862 and advances daily with Robotaxi Tracker’s Texas DMV RSS feed because the ' +
+        'JSON API (/v1/api/*, /data/*.json, /vehicles) is behind Cloudflare from hosting IPs. ' +
+        'Known city counts scale to the Texas DMV total; the remainder is listed as Other U.S. markets (CA/AZ/etc.). ' +
+        'Default miles/robotaxi/day is cross-checked from Tesla’s official “Miles Driven Autonomously” counter ' +
+        `(${TESLA_ROBOTAXI_URL}); Day-1 pace uses the latest historical milestone until consecutive daily ` +
+        'Tesla snapshots accumulate. Cash uses $2 USD per mile.',
     },
     rates: {
       usdPerMile: USD_PER_MILE,
-      defaultMilesPerDay: DEFAULT_MILES_PER_DAY,
+      defaultMilesPerDay: milesPerDay,
+      crossCheckedMilesPerDay: pace ? pace.impliedMilesPerRobotaxiDay : null,
+      fallbackMilesPerDay: DEFAULT_MILES_PER_DAY,
     },
     fleet: {
       tracked: trackedFleet,
       trackedSource,
       texasDmv: latestDmv,
+      baselineTracked: BASELINE_TRACKED,
+      baselineTexasDmv: BASELINE_TEXAS_DMV,
       activeMarkets: markets.length,
       markets,
     },
     miles: {
       ...SEED_MILES,
+      teslaOfficialCumulative: official.cumulativeMiles,
+      teslaOfficialAt: official.at,
       note:
-        'Cumulative miles from Tesla Robotaxi Safety Report (via Robotaxi Tracker). ' +
-        'Estimated cumulative (~7M by Nov 17, 2026) is Robotaxi Tracker’s published estimate; not refreshed live.',
+        'Cumulative autonomous miles prefer Tesla’s live official counter on tesla.com/robotaxi. ' +
+        'Safety-report / Robotaxi Tracker milestones (3.1M through Oct 18; ~7M by Nov 17) are retained for Day-1 pace.',
+    },
+    teslaOfficial: {
+      cumulativeMiles: official.cumulativeMiles,
+      at: official.at,
+      source: official.source,
+      sourceUrl: official.sourceUrl || TESLA_ROBOTAXI_URL,
+      pageUrl: TESLA_ROBOTAXI_URL,
+      cumulativeCash: roundMoney(official.cumulativeMiles * USD_PER_MILE),
+      pace,
+      history: milesHistory,
     },
     cash,
     history: {
       texasDmv: series,
       expansions,
       observedMonthlyGrowth: observedMonthly,
+      teslaOfficialMiles: milesHistory,
     },
     projections: {
       defaultScenario: 'base',
       scenarios: projections,
       explanation:
-        'Projections compound monthly from the current tracked fleet. ' +
+        'Projections compound monthly from the current tracked fleet using the Tesla-cross-checked ' +
+        'miles/robotaxi/day rate (adjustable on the page). ' +
         'Conservative +15%/mo, Base +25%/mo, Aggressive +40%/mo — early-stage rollout rates grounded in recent TxDMV growth, dampened from peak short-window CAGs.',
     },
   };
 }
 
-async function fetchText(url, { timeoutMs = 20000 } = {}) {
+async function fetchText(url, { timeoutMs = 20000, accept, referer } = {}) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
       signal: ctrl.signal,
       headers: {
-        Accept: 'application/rss+xml, application/xml, text/xml, text/plain, */*',
-        'User-Agent': 'SilentWanderersBot/1.0 (+https://silentwanderers.com; daily robotaxi cash sync; attribution to robotaxitracker.com)',
+        Accept:
+          accept ||
+          'application/rss+xml, application/xml, text/xml, text/plain, application/json, text/html, */*',
+        'User-Agent':
+          'Mozilla/5.0 (compatible; SilentWanderersBot/1.0; +https://silentwanderers.com; robotaxi cash sync)',
+        ...(referer ? { Referer: referer } : {}),
       },
     });
     const text = await res.text();
@@ -442,6 +794,60 @@ async function fetchText(url, { timeoutMs = 20000 } = {}) {
   } finally {
     clearTimeout(t);
   }
+}
+
+/**
+ * Fetch Tesla's official cumulative autonomous miles.
+ * Prefer counter-params API (extrapolated live display), then HTML parse,
+ * then seeded Dec 24, 2026 reading when Akamai blocks serverless IPs.
+ */
+async function fetchTeslaOfficialMiles({ at = new Date() } = {}) {
+  // 1) Official counter API
+  try {
+    const api = await fetchText(TESLA_COUNTER_API, {
+      timeoutMs: 12000,
+      accept: 'application/json',
+      referer: TESLA_ROBOTAXI_URL,
+    });
+    if (api.ok) {
+      const parsed = parseTeslaCounterApiPayload(api.text, at);
+      if (parsed) return { ...parsed, fetchStatus: api.status, fetchVia: 'api' };
+    }
+  } catch (_) {
+    /* try HTML */
+  }
+
+  // 2) HTML page parse
+  try {
+    const page = await fetchText(TESLA_ROBOTAXI_URL, {
+      timeoutMs: 15000,
+      accept: 'text/html,application/xhtml+xml',
+      referer: TESLA_ROBOTAXI_URL,
+    });
+    if (page.ok) {
+      const miles = parseTeslaRobotaxiMilesHtml(page.text);
+      if (miles) {
+        return {
+          cumulativeMiles: miles,
+          at: at.toISOString(),
+          source: 'html',
+          sourceUrl: TESLA_ROBOTAXI_URL,
+          fetchStatus: page.status,
+          fetchVia: 'html',
+        };
+      }
+    }
+  } catch (_) {
+    /* fall through to seed */
+  }
+
+  // 3) Static seed so the page/API still works when Tesla rate-limits
+  return {
+    ...TESLA_OFFICIAL_SEED,
+    at: at.toISOString(),
+    fetchVia: 'seed',
+    fetchStatus: null,
+  };
 }
 
 /**
@@ -496,9 +902,10 @@ function normalizeApiPayload(data) {
 }
 
 /**
- * Fetch live Robotaxi Tracker public data and build a snapshot.
+ * Fetch live Robotaxi Tracker + Tesla official miles and build a snapshot.
+ * Pass `event` so Tesla miles history can be read/written in Netlify Blobs.
  */
-async function fetchLiveSnapshot() {
+async function fetchLiveSnapshot(event = null) {
   const updates = await fetchText(UPDATES_RSS);
   if (!updates.ok) {
     const err = new Error(`Updates RSS fetch failed (${updates.status})`);
@@ -530,15 +937,38 @@ async function fetchLiveSnapshot() {
     apiEnrichment = null;
   }
 
+  let priorTeslaHistory = [];
+  if (event) {
+    try {
+      priorTeslaHistory = await getTeslaMilesHistory(event);
+    } catch (_) {
+      priorTeslaHistory = [];
+    }
+  }
+
+  const teslaOfficial = await fetchTeslaOfficialMiles();
   const snapshot = buildSnapshotFromLive({
     dmvHistory,
     expansions,
     apiEnrichment,
+    teslaOfficial,
+    teslaMilesHistory: priorTeslaHistory,
   });
+
+  if (event && snapshot.teslaOfficial && snapshot.teslaOfficial.history) {
+    try {
+      await setTeslaMilesHistory(event, snapshot.teslaOfficial.history);
+    } catch (_) {
+      /* history persistence is best-effort */
+    }
+  }
+
   snapshot.fetch = {
     updatesRssStatus: updates.status,
     apiEnrichment: Boolean(apiEnrichment),
     historyPoints: dmvHistory.length,
+    teslaMilesVia: teslaOfficial.fetchVia || teslaOfficial.source || null,
+    teslaMilesStatus: teslaOfficial.fetchStatus,
   };
   return snapshot;
 }
@@ -547,14 +977,26 @@ module.exports = {
   SOURCE_HOME,
   UPDATES_RSS,
   NEWS_RSS,
+  TESLA_ROBOTAXI_URL,
+  TESLA_COUNTER_API,
+  TESLA_OFFICIAL_SEED,
+  TESLA_MILES_MILESTONES,
   USD_PER_MILE,
   DEFAULT_MILES_PER_DAY,
+  KEY_SNAPSHOT,
+  KEY_TESLA_MILES_HISTORY,
+  SCHEMA_VERSION,
+  BASELINE_TEXAS_DMV,
+  BASELINE_TRACKED,
   GROWTH_SCENARIOS,
   SEED_MARKETS,
   SEED_MILES,
   jsonResponse,
   getSnapshot,
   setSnapshot,
+  getTeslaMilesHistory,
+  setTeslaMilesHistory,
+  isCurrentSchema,
   loadStaticFallback,
   parseRssItems,
   parseTexasDmvHistory,
@@ -563,7 +1005,16 @@ module.exports = {
   projectGrowth,
   buildScenarioProjections,
   estimateMonthlyGrowthFromHistory,
+  trackedFleetFromTexasDmv,
+  allocateMarkets,
+  extrapolateTeslaCounter,
+  parseTeslaCounterApiPayload,
+  parseTeslaRobotaxiMilesHtml,
+  computeTeslaMilesPace,
+  mergeTeslaMilesReading,
+  normalizeTeslaMilesHistory,
   buildSnapshotFromLive,
+  fetchTeslaOfficialMiles,
   fetchLiveSnapshot,
   stripHtml,
 };
