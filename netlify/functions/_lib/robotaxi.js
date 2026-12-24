@@ -45,7 +45,7 @@ const KEY_TESLA_MILES_HISTORY = 'robotaxi-tesla-miles-history-v3';
  */
 const KEY_FLEET_BASELINE_OVERRIDE = 'robotaxi-fleet-baseline-override-v3';
 /** Snapshots below this version are treated as missing (forces rebuild). */
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 /**
  * National tracked-fleet baseline calibrated to Robotaxi Tracker's U.S. count
@@ -97,12 +97,12 @@ const PROJECTION_MONTHS = [6, 12, 18, 24];
 const PROJECTION_WEEKS_BY_MONTH = { 6: 26, 12: 52, 18: 78, 24: 104 };
 
 /**
- * Tapered WoW model: excess growth above a mature floor halves each quarter.
+ * Tapered WoW model: excess growth above a mature floor halves every 6 months.
  * g(w) = gFloor + (g0 - gFloor) * 0.5^(w / H), then fleet(w) = fleet(w-1) * (1 + g(w)).
  */
-const TAPER_HALF_LIFE_WEEKS = 13;
-/** Mature floor: 1.0%/wk. Never raised above g0 (if g0 is already below 1%, floor = g0). */
-const TAPER_GROWTH_FLOOR = 0.01;
+const TAPER_HALF_LIFE_WEEKS = 26;
+/** Mature floor: 1.5%/wk. Never raised above g0 (if g0 is already below 1.5%, floor = g0). */
+const TAPER_GROWTH_FLOOR = 0.015;
 
 /** Seeded city breakdown from Robotaxi Tracker public pages (Dec 8, 2026 snapshot). */
 const SEED_MARKETS = [
@@ -597,8 +597,8 @@ function weeklyToAnnualized(weeklyRate) {
 }
 
 /**
- * Mature growth floor for the tapered model: min(1%/wk, g0).
- * Never inflates growth when observed g0 is already below 1%/wk.
+ * Mature growth floor for the tapered model: min(1.5%/wk, g0).
+ * Never inflates growth when observed g0 is already below 1.5%/wk.
  */
 function growthFloor(g0) {
   const g = Number(g0);
@@ -608,7 +608,7 @@ function growthFloor(g0) {
 
 /**
  * Week-w tapered WoW rate.
- * g(w) = gFloor + (g0 - gFloor) * 0.5^(w / 13)
+ * g(w) = gFloor + (g0 - gFloor) * 0.5^(w / 26)
  * For w = 0 (now), returns g0 (no step applied yet).
  */
 function taperedWeeklyRate(g0, week, { halfLife = TAPER_HALF_LIFE_WEEKS } = {}) {
@@ -677,7 +677,7 @@ function buildTaperedSeries({
 /**
  * Project fleet + cash for +6 / +12 / +18 / +24 months with tapered WoW growth.
  * g0 is the observed (or scenario) starting weekly rate; it decays toward gFloor
- * with a 13-week half-life on the excess above the floor.
+ * with a 26-week (6-month) half-life on the excess above the floor.
  *
  * Accepts `weeklyRate` / `g0` (preferred) or legacy `monthlyRate` (converted).
  */
@@ -1276,14 +1276,14 @@ function buildSnapshotFromLive({
         growthFloor: TAPER_GROWTH_FLOOR,
         g0: observedWeekly,
         gFloor: observedWeekly != null ? growthFloor(observedWeekly) : null,
-        formula: 'g(w) = gFloor + (g0 - gFloor) * 0.5^(w / 13); fleet(w) = fleet(w-1) * (1 + g(w))',
+        formula: `g(w) = gFloor + (g0 - gFloor) * 0.5^(w / ${TAPER_HALF_LIFE_WEEKS}); fleet(w) = fleet(w-1) * (1 + g(w))`,
       },
       observed: observedProjection,
       scenarios: projections,
       explanation:
         '24-month projections start from the actual observed week-over-week fleet growth rate ' +
-        '(geometric mean of consecutive ISO-week TxDMV samples) and taper toward a 1%/wk mature floor: ' +
-        'excess growth above the floor halves every 13 weeks (1 quarter). ' +
+        '(geometric mean of consecutive ISO-week TxDMV samples) and taper toward a 1.5%/wk mature floor: ' +
+        'excess growth above the floor halves every 26 weeks (6 months). ' +
         'fleet(w) = fleet(w-1) × (1 + g(w)) for w = 1..104; milestones at 26 / 52 / 78 / 104 weeks. ' +
         'Revenue run rate = fleet × Tesla-cross-checked mi/robotaxi/day × $2/mile × 365.',
     },
@@ -1576,8 +1576,7 @@ async function applyFleetPush(event, payload) {
         obsRate != null && Number.isFinite(Number(obsRate))
           ? growthFloor(Number(obsRate))
           : null,
-      formula:
-        'g(w) = gFloor + (g0 - gFloor) * 0.5^(w / 13); fleet(w) = fleet(w-1) * (1 + g(w))',
+      formula: `g(w) = gFloor + (g0 - gFloor) * 0.5^(w / ${TAPER_HALF_LIFE_WEEKS}); fleet(w) = fleet(w-1) * (1 + g(w))`,
     };
     if (snapshot.projections.observed) {
       snapshot.projections.defaultScenario = 'observed';
