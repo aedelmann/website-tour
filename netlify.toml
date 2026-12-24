@@ -24,9 +24,15 @@
 [functions."tesla-charging-sync"]
   schedule = "0 */6 * * *"
 
+[functions."robotaxi-cash-sync"]
+  schedule = "0 12 * * *"
+
 # Bundled static snapshot so empty/misconfigured Blobs never 500 the public API
 [functions."charging-stats"]
   included_files = ["static/data/charging-stats.json"]
+
+[functions."robotaxi-cash"]
+  included_files = ["static/data/robotaxi-cash.json"]
 
 [[redirects]]
   from = "/post/*"
@@ -49,6 +55,12 @@
 [[redirects]]
   from = "/api/charging-stats"
   to = "/.netlify/functions/charging-stats"
+  status = 200
+
+# Public Tesla robotaxi cash — Blobs + static seed + on-demand live fetch
+[[redirects]]
+  from = "/api/robotaxi-cash"
+  to = "/.netlify/functions/robotaxi-cash"
   status = 200
 
 [[headers]]
