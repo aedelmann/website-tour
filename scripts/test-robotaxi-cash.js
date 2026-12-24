@@ -284,13 +284,32 @@ test('buildScenarioProjections exposes weekly rates + 24-month milestones', () =
   assert.ok(sc.base.monthlyRateEquivalent > 0);
 });
 
-test('estimateWeeklyGrowthFromHistory', () => {
-  const rate = estimateWeeklyGrowthFromHistory([
-    { at: '2026-11-25T00:00:00.000Z', from: 1500, to: 1500 },
-    { at: '2026-12-25T00:00:00.000Z', from: 1500, to: 3000 },
+test('estimateWeeklyGrowthFromHistory uses geometric mean of weekly samples', () => {
+  // Two weeks only → falls back to first→last CAGR (14 days, 2× → 2^(0.5)-1 ≈ 0.414)
+  const twoWeek = estimateWeeklyGrowthFromHistory([
+    { at: '2026-11-26T00:00:00.000Z', from: 1500, to: 1500 },
+    { at: '2026-12-10T00:00:00.000Z', from: 1500, to: 3000 },
   ]);
-  // 2× over 30 days → weekly = 2^(7/30) - 1 ≈ 0.1749, capped at 0.15
-  assert.strictEqual(rate, 0.15);
+  assert.ok(twoWeek > 0.4 && twoWeek < 0.42);
+
+  // Four ISO weeks with +10% each → geo mean ≈ 0.10
+  const steady = estimateWeeklyGrowthFromHistory([
+    { at: '2026-11-05T12:00:00.000Z', texasDmv: 1000 },
+    { at: '2026-11-12T12:00:00.000Z', texasDmv: 1100 },
+    { at: '2026-11-19T12:00:00.000Z', texasDmv: 1210 },
+    { at: '2026-11-26T12:00:00.000Z', texasDmv: 1331 },
+  ]);
+  assert.ok(Math.abs(steady - 0.1) < 0.0001);
+
+  // Same-day RSS spam collapses to one week sample and does not invent growth.
+  const spam = estimateWeeklyGrowthFromHistory([
+    { at: '2026-12-12T00:01:00.000Z', texasDmv: 2000 },
+    { at: '2026-12-12T00:02:00.000Z', texasDmv: 2050 },
+    { at: '2026-12-12T00:03:00.000Z', texasDmv: 2100 },
+    { at: '2026-12-19T12:00:00.000Z', texasDmv: 2310 },
+  ]);
+  // 2 weekly samples → CAGR over ~7 days: 2310/2100 ≈ +10%/wk
+  assert.ok(Math.abs(spam - 0.1) < 0.01);
 });
 
 test('estimateMonthlyGrowthFromHistory', () => {
@@ -333,6 +352,7 @@ test('buildSnapshotFromLive wires Tesla cross-check into cash defaults', () => {
   assert.ok(/tesla\.com\/robotaxi/i.test(snap.source.notes));
   assert.ok(snap.source.feeds.includes(TESLA_ROBOTAXI_URL));
   assert.strictEqual(snap.projections.compounding, 'weekly');
+  assert.strictEqual(snap.projections.defaultScenario, 'observed');
   assert.strictEqual(snap.projections.scenarios.base.milestones[0].months, 6);
   assert.strictEqual(snap.projections.scenarios.base.milestones[0].weeks, 26);
   assert.strictEqual(snap.projections.scenarios.base.milestones.length, 4);
@@ -342,6 +362,18 @@ test('buildSnapshotFromLive wires Tesla cross-check into cash defaults', () => {
     snap.history.observedWeeklyGrowth == null ||
       Number.isFinite(snap.history.observedWeeklyGrowth)
   );
+  assert.ok(snap.projections.observedWeeklyGrowth > 0);
+  assert.ok(snap.projections.observed);
+  assert.strictEqual(snap.projections.observed.id, 'observed');
+  assert.strictEqual(snap.projections.observed.weeklyRate, snap.projections.observedWeeklyGrowth);
+  assert.strictEqual(snap.projections.observed.milestones.length, 4);
+  assert.strictEqual(snap.projections.observed.milestones[3].months, 24);
+  // Observed rate must drive the observed milestone fleet (not a hardcoded scenario preset).
+  const m24 = snap.projections.observed.milestones[3];
+  const expectedFleet = Math.round(
+    snap.fleet.tracked * Math.pow(1 + snap.projections.observedWeeklyGrowth, 104)
+  );
+  assert.strictEqual(m24.fleet, expectedFleet);
 });
 
 test('buildSnapshotFromLive grows tracked with a newer TxDMV point', () => {
@@ -380,6 +412,23 @@ test('live seed snapshot file matches Tesla cross-check invariants', () => {
   assert.strictEqual(
     seeded.fleet.markets.reduce((s, m) => s + m.tracked, 0),
     3451
+  );
+  // Observed WoW from TxDMV history drives the default 24-month projection.
+  assert.strictEqual(seeded.projections.defaultScenario, 'observed');
+  assert.ok(seeded.projections.observedWeeklyGrowth > 0);
+  assert.ok(seeded.projections.observed);
+  assert.strictEqual(
+    seeded.projections.observed.weeklyRate,
+    seeded.projections.observedWeeklyGrowth
+  );
+  assert.strictEqual(seeded.projections.observed.milestones.length, 4);
+  const m24 = seeded.projections.observed.milestones[3];
+  assert.strictEqual(m24.months, 24);
+  assert.strictEqual(
+    m24.fleet,
+    Math.round(
+      seeded.fleet.tracked * Math.pow(1 + seeded.projections.observedWeeklyGrowth, 104)
+    )
   );
 });
 

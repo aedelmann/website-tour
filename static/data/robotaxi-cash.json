@@ -326,8 +326,8 @@
         "squareMiles": null
       }
     ],
-    "observedWeeklyGrowth": 0.15,
-    "observedMonthlyGrowth": 0.832416,
+    "observedWeeklyGrowth": 0.116616,
+    "observedMonthlyGrowth": 0.61281,
     "teslaOfficialMiles": [
       {
         "at": "2026-12-24T00:00:00.000Z",
@@ -337,7 +337,7 @@
     ]
   },
   "projections": {
-    "defaultScenario": "base",
+    "defaultScenario": "observed",
     "compounding": "weekly",
     "milestonesMonths": [
       6,
@@ -351,7 +351,7 @@
       "18": 78,
       "24": 104
     },
-    "observedWeeklyGrowth": 0.15,
+    "observedWeeklyGrowth": 0.116616,
     "scenarios": {
       "conservative": {
         "id": "conservative",
@@ -528,6 +528,64 @@
         ]
       }
     },
-    "explanation": "Projections compound weekly from the current tracked fleet using the Tesla-cross-checked miles/robotaxi/day rate (adjustable on the page): fleet × (1 + weeklyRate)^weeks, with 6 / 12 / 18 / 24 months = 26 / 52 / 78 / 104 weeks. Scenario presets are weekly % rates (Conservative ~3.2%/wk, Base ~5.2%/wk, Aggressive ~7.9%/wk) — roughly equivalent to the prior +15% / +25% / +40% monthly compounds — grounded in recent TxDMV growth and dampened from peak short-window CAGs."
+    "explanation": "24-month projections compound weekly at the actual observed week-over-week fleet growth rate computed from Robotaxi Tracker TxDMV history (geometric mean of consecutive ISO-week samples): fleet × (1 + observedWoW)^weeks, with 6 / 12 / 18 / 24 months = 26 / 52 / 78 / 104 weeks. Revenue run rate = fleet × Tesla-cross-checked mi/robotaxi/day × $2/mile × 365.",
+    "observed": {
+      "id": "observed",
+      "label": "Actual WoW (sources)",
+      "weeklyRate": 0.116616,
+      "monthlyRateEquivalent": 0.61281,
+      "annualizedRate": 308.741945,
+      "monthlyRate": 0.61281,
+      "milestones": [
+        {
+          "months": 6,
+          "weeks": 26,
+          "fleet": 60736,
+          "weeklyRate": 0.116616,
+          "monthlyRateEquivalent": 0.61281,
+          "annualizedRate": 308.741945,
+          "monthlyRate": 0.61281,
+          "dailyCash": 10483033.6,
+          "monthlyCash": 314491008,
+          "annualCash": 3826307264
+        },
+        {
+          "months": 12,
+          "weeks": 52,
+          "fleet": 1068919,
+          "weeklyRate": 0.116616,
+          "monthlyRateEquivalent": 0.61281,
+          "annualizedRate": 308.741945,
+          "monthlyRate": 0.61281,
+          "dailyCash": 184495419.4,
+          "monthlyCash": 5534862582,
+          "annualCash": 67340828081
+        },
+        {
+          "months": 18,
+          "weeks": 78,
+          "fleet": 18812434,
+          "weeklyRate": 0.116616,
+          "monthlyRateEquivalent": 0.61281,
+          "annualizedRate": 308.741945,
+          "monthlyRate": 0.61281,
+          "dailyCash": 3247026108.4,
+          "monthlyCash": 97410783252,
+          "annualCash": 1185164529566
+        },
+        {
+          "months": 24,
+          "weeks": 104,
+          "fleet": 331089191,
+          "weeklyRate": 0.116616,
+          "monthlyRateEquivalent": 0.61281,
+          "annualizedRate": 308.741945,
+          "monthlyRate": 0.61281,
+          "dailyCash": 57145994366.6,
+          "monthlyCash": 1714379830998,
+          "annualCash": 20858287943809
+        }
+      ]
+    }
   }
 }

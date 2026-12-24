@@ -2,264 +2,108 @@
 <section class="rtx-hero">
     <div class="rtx-hero-bg" aria-hidden="true"></div>
     <div class="container rtx-hero-inner">
-        <p class="rtx-kicker">Silent Wanderers · Tesla Robotaxi</p>
+        <p class="rtx-kicker">Silent Wanderers</p>
         <h1 class="rtx-hero-title">Tesla robotaxi cash</h1>
-        <p class="rtx-hero-sub">Tracked fleets, turned into dollars — at $2 USD per mile.</p>
-        <div class="rtx-hero-pills">
-            <span><i class="fas fa-car"></i> <span data-rtx="tracked-pill">3,451</span> tracked</span>
-            <span><i class="fas fa-dollar-sign"></i> $2 / mile</span>
-            <span><i class="fas fa-map-marked-alt"></i> <span data-rtx="markets-pill">9</span> markets</span>
-        </div>
+        <p class="rtx-hero-sub">Next 24 months — actual fleet growth, revenue at $2 / mile.</p>
     </div>
 </section>
 
 <div class="container rtx-page py-5">
-    <div class="row g-4 mb-4">
-        <div class="col-md-6 col-xl-3">
-            <article class="rtx-kpi rtx-reveal" style="--delay: 0.05s">
-                <div class="rtx-kpi-label">Tracked Tesla robotaxis</div>
+    <div class="row g-4 mb-5">
+        <div class="col-md-4">
+            <article class="rtx-kpi rtx-reveal" style="--delay: 0.04s">
+                <div class="rtx-kpi-label">Fleet Size</div>
                 <div class="rtx-kpi-value"><span class="rtx-count" data-rtx="tracked" data-count="3451" data-sep=",">0</span></div>
-                <p class="rtx-kpi-note">U.S. fleet baseline · Robotaxi Tracker</p>
+                <p class="rtx-kpi-note">Tracked Tesla robotaxis</p>
             </article>
         </div>
-        <div class="col-md-6 col-xl-3">
-            <article class="rtx-kpi rtx-kpi--cash rtx-reveal" style="--delay: 0.1s">
-                <div class="rtx-kpi-label">Daily cash run-rate</div>
-                <div class="rtx-kpi-value">$<span class="rtx-count" data-rtx="daily-cash" data-count="595643" data-sep=",">0</span></div>
-                <p class="rtx-kpi-note">At $2 / mile · Tesla-cross-checked utilization</p>
+        <div class="col-md-4">
+            <article class="rtx-kpi rtx-kpi--growth rtx-reveal" style="--delay: 0.08s">
+                <div class="rtx-kpi-label">Actual WoW Fleet Growth</div>
+                <div class="rtx-kpi-value"><span data-rtx="observed-weekly">—</span></div>
+                <p class="rtx-kpi-note">From Robotaxi Tracker TxDMV history</p>
             </article>
         </div>
-        <div class="col-md-6 col-xl-3">
-            <article class="rtx-kpi rtx-kpi--annual rtx-reveal" style="--delay: 0.15s">
-                <div class="rtx-kpi-label">Annual cash run-rate</div>
+        <div class="col-md-4">
+            <article class="rtx-kpi rtx-kpi--cash rtx-reveal" style="--delay: 0.12s">
+                <div class="rtx-kpi-label">Revenue Run Rate ($2/mi)</div>
                 <div class="rtx-kpi-value">$<span class="rtx-count" data-rtx="annual-cash" data-count="217409549" data-sep=",">0</span></div>
-                <p class="rtx-kpi-note">365 × daily miles × $2</p>
-            </article>
-        </div>
-        <div class="col-md-6 col-xl-3">
-            <article class="rtx-kpi rtx-reveal" style="--delay: 0.2s">
-                <div class="rtx-kpi-label">Active markets</div>
-                <div class="rtx-kpi-value"><span class="rtx-count" data-rtx="markets" data-count="9" data-sep=",">0</span></div>
-                <p class="rtx-kpi-note">TX + FL cities + other U.S.</p>
+                <p class="rtx-kpi-note"><span data-rtx="daily-cash-fmt">$595,643</span> / day</p>
             </article>
         </div>
     </div>
 
-    <div class="rtx-stage rtx-crosscheck rtx-reveal mb-4" style="--delay: 0.06s">
+    <div class="rtx-stage rtx-chart-stage rtx-reveal mb-5" style="--delay: 0.1s">
         <div class="rtx-stage-head">
-            <h2>Official Tesla Miles Cross-Check</h2>
+            <h2>24-month projection</h2>
             <p>
-                Live “Miles Driven Autonomously” from
-                <a href="https://www.tesla.com/robotaxi" target="_blank" rel="noopener">tesla.com/robotaxi</a>,
-                paced against the tracked fleet of <span data-rtx="tracked-inline">3,451</span>.
+                Fleet compounds weekly at the <strong>actual observed WoW rate</strong>
+                (<span data-rtx="observed-weekly-inline">—</span>).
+                Revenue = fleet × <span data-rtx="mpd-label">86.3</span> mi/robotaxi/day × $2.
             </p>
         </div>
-        <div class="row g-3">
-            <div class="col-md-4">
-                <div class="rtx-cross-stat">
-                    <div class="rtx-cross-stat-label">Official cumulative miles</div>
-                    <div class="rtx-cross-stat-value"><span data-rtx="tesla-cum-miles">18,022,972</span></div>
-                    <div class="rtx-cross-stat-note">$2 / mile → <strong data-rtx="tesla-cum-cash">$36,045,944</strong></div>
-                </div>
-            </div>
-            <div class="col-md-4">
-                <div class="rtx-cross-stat">
-                    <div class="rtx-cross-stat-label">Derived actual daily fleet miles</div>
-                    <div class="rtx-cross-stat-value"><span data-rtx="tesla-daily-miles">297,918</span></div>
-                    <div class="rtx-cross-stat-note" data-rtx="tesla-pace-label">Day-1 pace from ~7M (Nov 17) → Dec 24</div>
-                </div>
-            </div>
-            <div class="col-md-4">
-                <div class="rtx-cross-stat">
-                    <div class="rtx-cross-stat-label">Implied miles / robotaxi / day</div>
-                    <div class="rtx-cross-stat-value"><span data-rtx="tesla-mpd">86.3</span></div>
-                    <div class="rtx-cross-stat-note">Across <span data-rtx="tracked-inline">3,451</span> tracked robotaxis</div>
-                </div>
-            </div>
+        <div class="rtx-chart-wrap">
+            <canvas id="rtxGrowthChart" width="900" height="420" aria-label="24-month fleet and revenue run-rate projection"></canvas>
+            <div class="rtx-chart-tooltip" id="rtxChartTooltip" hidden></div>
         </div>
-        <p class="rtx-cross-sources mb-0">
-            Sources:
-            <a href="https://www.tesla.com/robotaxi" target="_blank" rel="noopener">Tesla Robotaxi</a>
-            <span aria-hidden="true"> · </span>
-            <a href="https://robotaxitracker.com" target="_blank" rel="noopener">Robotaxi Tracker</a>
+        <p class="rtx-chart-legend">
+            <span class="rtx-leg rtx-leg--fleet"></span> Projected fleet
+            <span class="rtx-leg rtx-leg--rev"></span> Annual revenue run rate
+            <span class="rtx-leg rtx-leg--m6"></span> +6 mo
+            <span class="rtx-leg rtx-leg--m12"></span> +12 mo
+            <span class="rtx-leg rtx-leg--m18"></span> +18 mo
+            <span class="rtx-leg rtx-leg--m24"></span> +24 mo
         </p>
     </div>
 
-    <div class="row g-4 mb-4 align-items-stretch">
-        <div class="col-lg-8">
-            <div class="rtx-stage rtx-reveal" style="--delay: 0.08s">
-                <div class="rtx-stage-head">
-                    <h2>Fleet growth → cash</h2>
-                    <p>Texas DMV Tesla registrations from Robotaxi Tracker, plus 6 / 12 / 18 / 24 month projections compounding weekly at the Tesla-cross-checked utilization.</p>
-                </div>
-                <div class="rtx-scenario-row" role="group" aria-label="Weekly growth scenario">
-                    <button type="button" class="rtx-scenario is-active" data-scenario="conservative" data-weekly="3.2">Conservative · 3.2%/wk</button>
-                    <button type="button" class="rtx-scenario" data-scenario="base" data-weekly="5.2">Base · 5.2%/wk</button>
-                    <button type="button" class="rtx-scenario" data-scenario="aggressive" data-weekly="7.9">Aggressive · 7.9%/wk</button>
-                </div>
-                <div class="rtx-growth-controls">
-                    <div class="rtx-observed">
-                        <span class="rtx-observed-label">Observed weekly growth (TxDMV history)</span>
-                        <strong data-rtx="observed-weekly">—</strong>
-                    </div>
-                    <label class="rtx-slider-label" for="rtxWeeklyGrowth">
-                        <span>Weekly growth rate</span>
-                        <strong><span data-rtx="weekly-label">5.2</span>% / wk</strong>
-                    </label>
-                    <input id="rtxWeeklyGrowth" class="rtx-slider" type="range" min="0" max="15" step="0.1" value="5.2" />
-                    <p class="rtx-growth-equiv mb-0">
-                        ≈ <span data-rtx="monthly-equiv">25.0</span>% / mo compound
-                        · <span data-rtx="annual-equiv">—</span>% / yr annualized
-                    </p>
-                </div>
-                <div class="rtx-chart-wrap">
-                    <canvas id="rtxGrowthChart" width="800" height="360" aria-label="Historical Tesla fleet growth and projected curve"></canvas>
-                </div>
-                <p class="rtx-chart-legend">
-                    <span class="rtx-leg rtx-leg--hist"></span> Texas DMV history
-                    <span class="rtx-leg rtx-leg--proj"></span> Projected fleet
-                    <span class="rtx-leg rtx-leg--m6"></span> +6 mo
-                    <span class="rtx-leg rtx-leg--m12"></span> +12 mo
-                    <span class="rtx-leg rtx-leg--m18"></span> +18 mo
-                    <span class="rtx-leg rtx-leg--m24"></span> +24 mo
-                </p>
-            </div>
-        </div>
-        <div class="col-lg-4">
-            <div class="rtx-stage rtx-reveal h-100" style="--delay: 0.14s">
-                <div class="rtx-stage-head">
-                    <h2>Utilization</h2>
-                    <p>Miles per robotaxi per day. Cash rate stays locked at <strong>$2 / mile</strong>.</p>
-                </div>
-                <div class="rtx-util-meta">
-                    <span class="rtx-badge" data-rtx="crosscheck-badge">Cross-checked with Tesla official miles</span>
-                    <button type="button" class="rtx-reset" id="rtxResetMpd" hidden>Reset to Tesla rate</button>
-                </div>
-                <label class="rtx-slider-label" for="rtxMilesPerDay">
-                    <span>Miles / robotaxi / day</span>
-                    <strong><span data-rtx="mpd-label">86.3</span></strong>
-                </label>
-                <input id="rtxMilesPerDay" class="rtx-slider" type="range" min="20" max="300" step="0.1" value="86.3" />
-                <ul class="rtx-cash-list list-unstyled mb-0">
-                    <li>
-                        <span>Daily miles</span>
-                        <strong data-rtx="daily-miles">297,821</strong>
-                    </li>
-                    <li>
-                        <span>Daily cash</span>
-                        <strong data-rtx="daily-cash-fmt">$595,643</strong>
-                    </li>
-                    <li>
-                        <span>Monthly run-rate</span>
-                        <strong data-rtx="monthly-cash-fmt">$17,869,278</strong>
-                    </li>
-                    <li>
-                        <span>Annual run-rate</span>
-                        <strong data-rtx="annual-cash-fmt">$217,409,549</strong>
-                    </li>
-                    <li>
-                        <span>Cumulative cash (Tesla miles)</span>
-                        <strong data-rtx="cumulative-cash-fmt">$36,045,944</strong>
-                    </li>
-                </ul>
-            </div>
-        </div>
-    </div>
-
-    <div class="row g-4 mb-4">
+    <div class="row g-4 mb-5">
         <div class="col-md-6 col-xl-3">
-            <article class="rtx-milestone rtx-reveal" style="--delay: 0.1s" data-milestone="6">
-                <div class="rtx-milestone-when">+6 months · 26 weeks</div>
-                <div class="rtx-milestone-fleet"><span data-rtx="m6-fleet">—</span> <em>robotaxis</em></div>
-                <div class="rtx-milestone-cash">$<span data-rtx="m6-daily">—</span> <small>/ day</small></div>
-                <div class="rtx-milestone-cash rtx-milestone-cash--annual">$<span data-rtx="m6-annual">—</span> <small>/ yr</small></div>
-                <p>Projected cash at $2 / mile</p>
+            <article class="rtx-milestone rtx-reveal" style="--delay: 0.08s" data-milestone="6">
+                <div class="rtx-milestone-when">+6 months</div>
+                <div class="rtx-milestone-fleet"><span data-rtx="m6-fleet">—</span></div>
+                <div class="rtx-milestone-cash">$<span data-rtx="m6-annual">—</span></div>
+                <p class="rtx-milestone-sub"><span data-rtx="m6-daily">—</span> / day</p>
             </article>
         </div>
         <div class="col-md-6 col-xl-3">
-            <article class="rtx-milestone rtx-milestone--mid rtx-reveal" style="--delay: 0.14s" data-milestone="12">
-                <div class="rtx-milestone-when">+12 months · 52 weeks</div>
-                <div class="rtx-milestone-fleet"><span data-rtx="m12-fleet">—</span> <em>robotaxis</em></div>
-                <div class="rtx-milestone-cash">$<span data-rtx="m12-daily">—</span> <small>/ day</small></div>
-                <div class="rtx-milestone-cash rtx-milestone-cash--annual">$<span data-rtx="m12-annual">—</span> <small>/ yr</small></div>
-                <p>Projected cash at $2 / mile</p>
+            <article class="rtx-milestone rtx-milestone--mid rtx-reveal" style="--delay: 0.12s" data-milestone="12">
+                <div class="rtx-milestone-when">+12 months</div>
+                <div class="rtx-milestone-fleet"><span data-rtx="m12-fleet">—</span></div>
+                <div class="rtx-milestone-cash">$<span data-rtx="m12-annual">—</span></div>
+                <p class="rtx-milestone-sub"><span data-rtx="m12-daily">—</span> / day</p>
             </article>
         </div>
         <div class="col-md-6 col-xl-3">
-            <article class="rtx-milestone rtx-milestone--far rtx-reveal" style="--delay: 0.18s" data-milestone="18">
-                <div class="rtx-milestone-when">+18 months · 78 weeks</div>
-                <div class="rtx-milestone-fleet"><span data-rtx="m18-fleet">—</span> <em>robotaxis</em></div>
-                <div class="rtx-milestone-cash">$<span data-rtx="m18-daily">—</span> <small>/ day</small></div>
-                <div class="rtx-milestone-cash rtx-milestone-cash--annual">$<span data-rtx="m18-annual">—</span> <small>/ yr</small></div>
-                <p>Projected cash at $2 / mile</p>
+            <article class="rtx-milestone rtx-milestone--far rtx-reveal" style="--delay: 0.16s" data-milestone="18">
+                <div class="rtx-milestone-when">+18 months</div>
+                <div class="rtx-milestone-fleet"><span data-rtx="m18-fleet">—</span></div>
+                <div class="rtx-milestone-cash">$<span data-rtx="m18-annual">—</span></div>
+                <p class="rtx-milestone-sub"><span data-rtx="m18-daily">—</span> / day</p>
             </article>
         </div>
         <div class="col-md-6 col-xl-3">
-            <article class="rtx-milestone rtx-milestone--max rtx-reveal" style="--delay: 0.22s" data-milestone="24">
-                <div class="rtx-milestone-when">+24 months · 104 weeks</div>
-                <div class="rtx-milestone-fleet"><span data-rtx="m24-fleet">—</span> <em>robotaxis</em></div>
-                <div class="rtx-milestone-cash">$<span data-rtx="m24-daily">—</span> <small>/ day</small></div>
-                <div class="rtx-milestone-cash rtx-milestone-cash--annual">$<span data-rtx="m24-annual">—</span> <small>/ yr</small></div>
-                <p>Projected cash at $2 / mile</p>
+            <article class="rtx-milestone rtx-milestone--max rtx-reveal" style="--delay: 0.2s" data-milestone="24">
+                <div class="rtx-milestone-when">+24 months</div>
+                <div class="rtx-milestone-fleet"><span data-rtx="m24-fleet">—</span></div>
+                <div class="rtx-milestone-cash">$<span data-rtx="m24-annual">—</span></div>
+                <p class="rtx-milestone-sub"><span data-rtx="m24-daily">—</span> / day</p>
             </article>
         </div>
     </div>
 
-    <div class="row g-4 mb-4">
-        <div class="col-lg-7">
-            <div class="rtx-stage rtx-reveal" style="--delay: 0.12s">
-                <div class="rtx-stage-head">
-                    <h2>Markets</h2>
-                    <p>Tracked Tesla robotaxis by city — known markets scaled to the Texas DMV total, plus other U.S. markets so the table sums to the national fleet.</p>
-                </div>
-                <div class="rtx-markets" data-rtx="markets-bars" role="img" aria-label="Tesla robotaxi counts by market"></div>
-            </div>
-        </div>
-        <div class="col-lg-5">
-            <div class="rtx-stage rtx-reveal h-100" style="--delay: 0.18s">
-                <div class="rtx-stage-head">
-                    <h2>Also on the books</h2>
-                    <p>Texas DMV registered AV fleet — the official VIN count Robotaxi Tracker polls.</p>
-                </div>
-                <div class="rtx-side-stat">
-                    <div class="rtx-side-stat-value"><span data-rtx="texas-dmv">2,862</span></div>
-                    <div class="rtx-side-stat-label">Texas DMV Teslas</div>
-                </div>
-                <div class="rtx-side-stat rtx-side-stat--muted">
-                    <div class="rtx-side-stat-value"><span data-rtx="cum-miles">18,022,972</span></div>
-                    <div class="rtx-side-stat-label">Tesla official autonomous miles</div>
-                </div>
-                <p class="rtx-side-note mb-0">
-                    Safety-report miles through Oct 18, 2026: 3,112,541.
-                    Robotaxi Tracker estimated ~7M by Nov 17 — used for Day-1 pace until consecutive Tesla snapshots exist.
-                </p>
-            </div>
-        </div>
-    </div>
-
-    <div class="rtx-method rtx-reveal" style="--delay: 0.1s">
-        <h2>Methodology</h2>
-        <ul>
-            <li><strong>$2 USD per mile</strong> is the headline revenue rate for every cash figure on this page.</li>
-            <li>Daily / monthly / annual cash = tracked fleet × miles per robotaxi per day × $2. Default utilization is the <strong>Tesla-cross-checked</strong> implied miles/robotaxi/day (adjustable above).</li>
-            <li>National tracked fleet baseline is <strong>3,451</strong>, calibrated to Robotaxi Tracker’s U.S. fleet count when Texas DMV Tesla registrations were <strong>2,862</strong>.</li>
-            <li>Fleet advances daily with Robotaxi Tracker’s Texas DMV RSS feed (<code>updates/rss.xml</code>) because the live JSON API (<code>/v1/api/*</code>, <code>/data/*.json</code>, <code>/vehicles</code>) is behind Cloudflare from hosting IPs.</li>
-            <li>Official cumulative autonomous miles sync daily from <a href="https://www.tesla.com/robotaxi" target="_blank" rel="noopener">tesla.com/robotaxi</a> (counter API when reachable, otherwise HTML parse / seeded reading). Rolling history in Blobs yields live daily miles once consecutive snapshots exist; Day-1 uses the latest historical milestone (prefer ~7M by Nov 17, else 3.1M through Oct 18).</li>
-            <li>Known city counts scale to the current Texas DMV total; the remainder is listed as <strong>Other U.S. markets (CA/AZ/etc.)</strong> so the market table always sums to the national tracked fleet.</li>
-            <li>Growth scenarios compound <strong>weekly</strong>: fleet × (1 + weeklyRate)<sup>weeks</sup>, with 6 / 12 / 18 / 24 months = 26 / 52 / 78 / 104 weeks. Presets: Conservative ~3.2%/wk, Base ~5.2%/wk, Aggressive ~7.9%/wk (roughly equivalent to the prior +15% / +25% / +40% monthly compounds). The weekly growth slider dials any rate and shows the equivalent monthly / annualized compound.</li>
-        </ul>
-        <p class="rtx-source mb-0">
-            Sources:
-            <a href="https://www.tesla.com/robotaxi" target="_blank" rel="noopener">Tesla Robotaxi</a>
-            <span aria-hidden="true"> · </span>
-            <a href="https://robotaxitracker.com" target="_blank" rel="noopener">Robotaxi Tracker</a>
-            <span aria-hidden="true"> · </span>
-            Last updated <time data-rtx="updated">—</time>
-        </p>
-    </div>
+    <p class="rtx-footer-line rtx-reveal" style="--delay: 0.1s">
+        Sources:
+        <a href="https://robotaxitracker.com" target="_blank" rel="noopener">Robotaxi Tracker</a>
+        <span aria-hidden="true"> · </span>
+        <a href="https://www.tesla.com/robotaxi" target="_blank" rel="noopener">Tesla Robotaxi</a>
+        <span aria-hidden="true"> · </span>
+        <span data-rtx="mpd-label">86.3</span> mi/robotaxi/day cross-check
+        <span aria-hidden="true"> · </span>
+        Updated <time data-rtx="updated">—</time>
+    </p>
 </div>
 {{ end }}
 
 {{ define "scripts" }}
-<script src="/js/robotaxi-cash.js?v=4" defer></script>
+<script src="/js/robotaxi-cash.js?v=5" defer></script>
 {{ end }}
