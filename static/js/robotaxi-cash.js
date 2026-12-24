@@ -211,7 +211,7 @@
     );
     setText(
       '[data-rtx="observed-weekly-inline"]',
-      wow == null ? '—' : '(' + formatPct(wow, 1) + '%/wk)'
+      wow == null ? '—' : formatPct(wow, 1) + '%/wk'
     );
     setText('[data-rtx="mpd-label"]', formatMpd(state.milesPerDay));
     setText('[data-rtx="annual-cash"]', formatInt(c.annualCash));
@@ -495,9 +495,16 @@
             }
           });
         },
-        { threshold: 0.12 }
+        { threshold: 0.05, rootMargin: '0px 0px -40px 0px' }
       );
       io.observe(el);
+    });
+    // Short pages: reveal anything already near the viewport after paint.
+    requestAnimationFrame(function () {
+      document.querySelectorAll('.rtx-reveal:not(.is-visible)').forEach(function (el) {
+        var r = el.getBoundingClientRect();
+        if (r.top < window.innerHeight * 0.98) el.classList.add('is-visible');
+      });
     });
 
     document.querySelectorAll('.rtx-count').forEach(function (el) {
