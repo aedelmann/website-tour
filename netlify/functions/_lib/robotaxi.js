@@ -12,6 +12,7 @@
  */
 
 const { connectLambda, getStore } = require('@netlify/blobs');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
@@ -37,6 +38,12 @@ const BLOB_STORE = 'tesla';
 const KEY_SNAPSHOT = 'robotaxi-cash-v3';
 /** Rolling official miles readings (timestamp, cumulativeMiles). */
 const KEY_TESLA_MILES_HISTORY = 'robotaxi-tesla-miles-history-v3';
+/**
+ * Browser-verified national fleet baseline override.
+ * When present, daily sync advances from this baseline instead of the hardcoded
+ * BASELINE_TRACKED / BASELINE_TEXAS_DMV pair (so cron never reverts a live push).
+ */
+const KEY_FLEET_BASELINE_OVERRIDE = 'robotaxi-fleet-baseline-override-v3';
 /** Snapshots below this version are treated as missing (forces rebuild). */
 const SCHEMA_VERSION = 3;
 
@@ -74,12 +81,20 @@ const TESLA_MILES_MILESTONES = [
   },
 ];
 
-/** Scenario monthly growth rates for 6 / 12 / 18 month projections. */
+/**
+ * Scenario weekly growth rates for 6 / 12 / 18 / 24 month projections.
+ * Chosen as weekly compounds roughly equivalent to the prior +15% / +25% / +40% per month:
+ *   (1 + weekly)^(52/12) ≈ (1 + monthly).
+ */
 const GROWTH_SCENARIOS = {
-  conservative: { id: 'conservative', label: 'Conservative', monthlyRate: 0.15 },
-  base: { id: 'base', label: 'Base', monthlyRate: 0.25 },
-  aggressive: { id: 'aggressive', label: 'Aggressive', monthlyRate: 0.4 },
+  conservative: { id: 'conservative', label: 'Conservative', weeklyRate: 0.032 },
+  base: { id: 'base', label: 'Base', weeklyRate: 0.052 },
+  aggressive: { id: 'aggressive', label: 'Aggressive', weeklyRate: 0.079 },
 };
+
+/** Projection horizons: months → compounding weeks. */
+const PROJECTION_MONTHS = [6, 12, 18, 24];
+const PROJECTION_WEEKS_BY_MONTH = { 6: 26, 12: 52, 18: 78, 24: 104 };
 
 /** Seeded city breakdown from Robotaxi Tracker public pages (Dec 8, 2026 snapshot). */
 const SEED_MARKETS = [
@@ -127,7 +142,33 @@ function jsonResponse(status, body, extraHeaders) {
   };
 }
 
+/** In-memory Blobs stand-in for unit tests (see setTestStore). */
+let testStore = null;
+
+function setTestStore(store) {
+  testStore = store || null;
+}
+
+function createMemoryStore(initial = {}) {
+  const data = new Map(
+    Object.entries(initial).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)])
+  );
+  return {
+    async get(key, _opts) {
+      return data.has(key) ? data.get(key) : null;
+    },
+    async set(key, value) {
+      data.set(key, String(value));
+    },
+    async delete(key) {
+      data.delete(key);
+    },
+    _data: data,
+  };
+}
+
 function robotaxiStore(event) {
+  if (testStore) return testStore;
   connectLambda(event);
   return getStore({ name: BLOB_STORE });
 }
@@ -179,6 +220,166 @@ async function setTeslaMilesHistory(event, readings) {
     JSON.stringify({ schemaVersion: SCHEMA_VERSION, readings: cleaned })
   );
   return cleaned;
+}
+
+function normalizeFleetBaselineOverride(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const baselineTracked = Number(raw.baselineTracked);
+  const baselineTexasDmv = Number(raw.baselineTexasDmv);
+  if (
+    !Number.isFinite(baselineTracked) ||
+    baselineTracked <= 0 ||
+    Math.round(baselineTracked) !== baselineTracked
+  ) {
+    return null;
+  }
+  if (
+    !Number.isFinite(baselineTexasDmv) ||
+    baselineTexasDmv <= 0 ||
+    Math.round(baselineTexasDmv) !== baselineTexasDmv
+  ) {
+    return null;
+  }
+  const observedAt = raw.observedAt ? new Date(raw.observedAt) : null;
+  return {
+    baselineTracked: Math.round(baselineTracked),
+    baselineTexasDmv: Math.round(baselineTexasDmv),
+    observedAt:
+      observedAt && !Number.isNaN(observedAt.getTime())
+        ? observedAt.toISOString()
+        : new Date().toISOString(),
+  };
+}
+
+async function getFleetBaselineOverride(event) {
+  try {
+    const store = robotaxiStore(event);
+    const raw = await store.get(KEY_FLEET_BASELINE_OVERRIDE, { type: 'text' });
+    if (!raw) return null;
+    return normalizeFleetBaselineOverride(JSON.parse(raw));
+  } catch (_) {
+    return null;
+  }
+}
+
+async function setFleetBaselineOverride(event, override) {
+  const cleaned = normalizeFleetBaselineOverride(override);
+  if (!cleaned) {
+    throw new Error('Invalid fleet baseline override');
+  }
+  const store = robotaxiStore(event);
+  await store.set(KEY_FLEET_BASELINE_OVERRIDE, JSON.stringify(cleaned));
+  return cleaned;
+}
+
+/**
+ * Compare strings with crypto.timingSafeEqual (length-mismatch safe).
+ */
+function timingSafeEqualString(a, b) {
+  const bufA = Buffer.from(String(a ?? ''), 'utf8');
+  const bufB = Buffer.from(String(b ?? ''), 'utf8');
+  if (bufA.length !== bufB.length) {
+    // Still touch timingSafeEqual so length misses aren't trivially faster.
+    crypto.timingSafeEqual(bufA, bufA);
+    return false;
+  }
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+/**
+ * Authorize POST pushes via Authorization: Bearer <ROBOTAXI_SYNC_TOKEN>.
+ * Returns { ok: true } or { ok: false, status, error }.
+ */
+function authorizeSyncToken(event) {
+  const expected = process.env.ROBOTAXI_SYNC_TOKEN;
+  if (!expected) {
+    return { ok: false, status: 503, error: 'ROBOTAXI_SYNC_TOKEN is not configured' };
+  }
+  const headers = (event && event.headers) || {};
+  const header =
+    headers.authorization ||
+    headers.Authorization ||
+    headers['Authorization'] ||
+    '';
+  const match = String(header).match(/^Bearer\s+(\S+)\s*$/i);
+  if (!match) {
+    return { ok: false, status: 401, error: 'Unauthorized' };
+  }
+  if (!timingSafeEqualString(match[1], expected)) {
+    return { ok: false, status: 401, error: 'Unauthorized' };
+  }
+  return { ok: true };
+}
+
+function isPositiveInteger(n) {
+  return Number.isFinite(n) && n > 0 && Math.round(n) === n;
+}
+
+/**
+ * Validate JSON body for POST /api/robotaxi-cash fleet pushes.
+ * Returns { ok: true, ...fields } or { ok: false, error }.
+ */
+function parseFleetPushPayload(rawBody) {
+  let data;
+  try {
+    if (rawBody == null || rawBody === '') {
+      return { ok: false, error: 'Request body is required' };
+    }
+    data = typeof rawBody === 'string' ? JSON.parse(rawBody) : rawBody;
+  } catch (_) {
+    return { ok: false, error: 'Invalid JSON body' };
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return { ok: false, error: 'Payload must be a JSON object' };
+  }
+
+  const fleetTracked = Number(data.fleetTracked);
+  if (!isPositiveInteger(fleetTracked)) {
+    return { ok: false, error: 'fleetTracked must be a positive integer' };
+  }
+
+  let texasDmv;
+  if (data.texasDmv !== undefined && data.texasDmv !== null && data.texasDmv !== '') {
+    texasDmv = Number(data.texasDmv);
+    if (!isPositiveInteger(texasDmv)) {
+      return { ok: false, error: 'texasDmv must be a positive integer' };
+    }
+  }
+
+  let teslaOfficialCumulative;
+  if (
+    data.teslaOfficialCumulative !== undefined &&
+    data.teslaOfficialCumulative !== null &&
+    data.teslaOfficialCumulative !== ''
+  ) {
+    teslaOfficialCumulative = Number(data.teslaOfficialCumulative);
+    if (!isPositiveInteger(teslaOfficialCumulative)) {
+      return {
+        ok: false,
+        error: 'teslaOfficialCumulative must be a positive integer',
+      };
+    }
+  }
+
+  let observedAt;
+  if (data.observedAt !== undefined && data.observedAt !== null && data.observedAt !== '') {
+    const t = Date.parse(data.observedAt);
+    if (Number.isNaN(t)) {
+      return { ok: false, error: 'observedAt must be an ISO timestamp' };
+    }
+    observedAt = new Date(t).toISOString();
+  }
+
+  return {
+    ok: true,
+    fleetTracked: Math.round(fleetTracked),
+    texasDmv: texasDmv !== undefined ? Math.round(texasDmv) : undefined,
+    teslaOfficialCumulative:
+      teslaOfficialCumulative !== undefined
+        ? Math.round(teslaOfficialCumulative)
+        : undefined,
+    observedAt,
+  };
 }
 
 function normalizeTeslaMilesHistory(readings) {
@@ -361,24 +562,61 @@ function roundMoney(n) {
   return Math.round(Number(n) * 100) / 100;
 }
 
+function monthsToWeeks(months) {
+  const m = Number(months);
+  if (PROJECTION_WEEKS_BY_MONTH[m] != null) return PROJECTION_WEEKS_BY_MONTH[m];
+  if (!Number.isFinite(m) || m < 0) return 0;
+  return Math.round(m * (52 / 12));
+}
+
+function roundRate(n, digits = 6) {
+  const f = Math.pow(10, digits);
+  return Math.round(Number(n) * f) / f;
+}
+
+/** Convert weekly compound rate → equivalent monthly compound rate. */
+function weeklyToMonthlyEquivalent(weeklyRate) {
+  const r = Number(weeklyRate);
+  if (!Number.isFinite(r) || r <= -1) return null;
+  return roundRate(Math.pow(1 + r, 52 / 12) - 1);
+}
+
+/** Convert weekly compound rate → annualized compound rate. */
+function weeklyToAnnualized(weeklyRate) {
+  const r = Number(weeklyRate);
+  if (!Number.isFinite(r) || r <= -1) return null;
+  return roundRate(Math.pow(1 + r, 52) - 1);
+}
+
 /**
- * Project fleet + cash for +6 / +12 / +18 months.
- * monthlyRate is a decimal (0.25 = +25% per month, compounded).
+ * Project fleet + cash for +6 / +12 / +18 / +24 months.
+ * Compounds weekly: fleet * (1 + weeklyRate)^weeks, where
+ * 6/12/18/24 months = 26 / 52 / 78 / 104 weeks.
+ *
+ * Accepts `weeklyRate` (preferred) or legacy `monthlyRate` (converted).
  */
 function projectGrowth({
   fleet,
-  months = [6, 12, 18],
+  months = PROJECTION_MONTHS,
+  weeklyRate,
   monthlyRate,
   milesPerDay = DEFAULT_MILES_PER_DAY,
   usdPerMile = USD_PER_MILE,
 }) {
   const f0 = Math.max(0, Number(fleet) || 0);
-  const r = Number(monthlyRate);
-  if (!Number.isFinite(r) || r <= -1) {
-    throw new Error('monthlyRate must be > -1');
+  let r = Number(weeklyRate);
+  if (!Number.isFinite(r) && Number.isFinite(Number(monthlyRate))) {
+    // Legacy: convert monthly compound → equivalent weekly compound.
+    r = Math.pow(1 + Number(monthlyRate), 12 / 52) - 1;
   }
+  if (!Number.isFinite(r) || r <= -1) {
+    throw new Error('weeklyRate must be > -1');
+  }
+  const monthlyEq = weeklyToMonthlyEquivalent(r);
+  const annualEq = weeklyToAnnualized(r);
   return months.map((m) => {
-    const fleetRounded = Math.round(f0 * Math.pow(1 + r, m));
+    const weeks = monthsToWeeks(m);
+    const fleetRounded = Math.round(f0 * Math.pow(1 + r, weeks));
     const cash = computeCashMetrics({
       fleet: fleetRounded,
       milesPerDay,
@@ -386,8 +624,13 @@ function projectGrowth({
     });
     return {
       months: m,
+      weeks,
       fleet: fleetRounded,
-      monthlyRate: r,
+      weeklyRate: roundRate(r),
+      monthlyRateEquivalent: monthlyEq,
+      annualizedRate: annualEq,
+      // Keep monthlyRate alias for older UI/clients (equivalent, not monthly compound steps).
+      monthlyRate: monthlyEq,
       dailyCash: cash.dailyCash,
       monthlyCash: cash.monthlyCash,
       annualCash: cash.annualCash,
@@ -398,16 +641,42 @@ function projectGrowth({
 function buildScenarioProjections(fleet, milesPerDay = DEFAULT_MILES_PER_DAY) {
   const scenarios = {};
   for (const [key, sc] of Object.entries(GROWTH_SCENARIOS)) {
+    const weeklyRate = sc.weeklyRate;
     scenarios[key] = {
       ...sc,
+      weeklyRate,
+      monthlyRateEquivalent: weeklyToMonthlyEquivalent(weeklyRate),
+      annualizedRate: weeklyToAnnualized(weeklyRate),
+      // Alias so older clients reading monthlyRate still get a sensible equivalent.
+      monthlyRate: weeklyToMonthlyEquivalent(weeklyRate),
       milestones: projectGrowth({
         fleet,
-        monthlyRate: sc.monthlyRate,
+        weeklyRate,
         milesPerDay,
       }),
     };
   }
   return scenarios;
+}
+
+/**
+ * Estimate observed weekly growth from a TxDMV history series.
+ * Caps the result so extreme short windows don't explode projections.
+ */
+function estimateWeeklyGrowthFromHistory(history, { cap = 0.15 } = {}) {
+  if (!Array.isArray(history) || history.length < 2) return null;
+  const first = history[0];
+  const last = history[history.length - 1];
+  if (!first.at || !last.at || !first.from || !last.to) return null;
+  const t0 = new Date(first.at).getTime();
+  const t1 = new Date(last.at).getTime();
+  if (!(t1 > t0) || first.from <= 0 || last.to <= 0) return null;
+  const days = (t1 - t0) / 86400000;
+  if (days < 1) return null;
+  const factor = last.to / first.from;
+  const weekly = Math.pow(factor, 7 / days) - 1;
+  if (!Number.isFinite(weekly)) return null;
+  return Math.min(cap, Math.max(0, roundRate(weekly)));
 }
 
 /**
@@ -444,12 +713,21 @@ function sumTracked(markets) {
 
 /**
  * Advance the national tracked fleet from the calibrated baseline as TxDMV moves.
- * Additive keeps CA/AZ/etc. headroom stable: tracked - texasDmv = 589 at baseline.
+ * Additive keeps CA/AZ/etc. headroom stable: tracked - texasDmv = 589 at hardcoded baseline.
+ * Pass `baseline` (from Blobs override) to advance from a browser-verified push instead.
  */
-function trackedFleetFromTexasDmv(texasDmv) {
+function trackedFleetFromTexasDmv(texasDmv, baseline = null) {
+  const baseTracked =
+    baseline && isPositiveInteger(Number(baseline.baselineTracked))
+      ? Math.round(Number(baseline.baselineTracked))
+      : BASELINE_TRACKED;
+  const baseDmv =
+    baseline && isPositiveInteger(Number(baseline.baselineTexasDmv))
+      ? Math.round(Number(baseline.baselineTexasDmv))
+      : BASELINE_TEXAS_DMV;
   const dmv = Number(texasDmv);
-  if (!Number.isFinite(dmv) || dmv < 0) return BASELINE_TRACKED;
-  return Math.max(0, Math.round(BASELINE_TRACKED + (dmv - BASELINE_TEXAS_DMV)));
+  if (!Number.isFinite(dmv) || dmv < 0) return baseTracked;
+  return Math.max(0, Math.round(baseTracked + (dmv - baseDmv)));
 }
 
 /**
@@ -625,6 +903,7 @@ function computeTeslaMilesPace({
 
 /**
  * Build a full public snapshot from live RSS (+ optional API enrichment + Tesla miles).
+ * `fleetBaselineOverride` (from Blobs) replaces the hardcoded 3,451 / 2,862 anchors.
  */
 function buildSnapshotFromLive({
   dmvHistory,
@@ -633,15 +912,19 @@ function buildSnapshotFromLive({
   apiEnrichment = null,
   teslaOfficial = null,
   teslaMilesHistory = [],
+  fleetBaselineOverride = null,
 }) {
   const history = Array.isArray(dmvHistory) ? dmvHistory : [];
-  const latestDmv = history.length ? history[history.length - 1].to : BASELINE_TEXAS_DMV;
+  const override = normalizeFleetBaselineOverride(fleetBaselineOverride);
+  const baseTracked = override ? override.baselineTracked : BASELINE_TRACKED;
+  const baseDmv = override ? override.baselineTexasDmv : BASELINE_TEXAS_DMV;
+  const latestDmv = history.length ? history[history.length - 1].to : baseDmv;
 
-  // National tracked fleet: calibrated baseline (3,451 @ TxDMV 2,862), advanced
-  // daily with RSS — not re-derived from the Dec 8 city seed (that path produced 2,117).
-  let trackedFleet = trackedFleetFromTexasDmv(latestDmv);
+  // National tracked fleet: calibrated baseline (hardcoded or Blobs override),
+  // advanced daily with RSS — not re-derived from the Dec 8 city seed.
+  let trackedFleet = trackedFleetFromTexasDmv(latestDmv, override);
   let markets = allocateMarkets(trackedFleet, latestDmv);
-  let trackedSource = 'baseline_txdmv';
+  let trackedSource = override ? 'baseline_override' : 'baseline_txdmv';
 
   if (apiEnrichment && Number.isFinite(apiEnrichment.trackedFleet) && apiEnrichment.trackedFleet > 0) {
     trackedFleet = apiEnrichment.trackedFleet;
@@ -693,7 +976,11 @@ function buildSnapshotFromLive({
     cumulativeMiles: cumulativeForCash,
   });
 
-  const observedMonthly = estimateMonthlyGrowthFromHistory(history);
+  const observedWeekly = estimateWeeklyGrowthFromHistory(history);
+  const observedMonthly =
+    observedWeekly != null
+      ? weeklyToMonthlyEquivalent(observedWeekly)
+      : estimateMonthlyGrowthFromHistory(history);
   const projections = buildScenarioProjections(fleetForCash, milesPerDay);
 
   // Chart series: historical TxDMV + optional tracked marker
@@ -733,8 +1020,10 @@ function buildSnapshotFromLive({
       tracked: trackedFleet,
       trackedSource,
       texasDmv: latestDmv,
-      baselineTracked: BASELINE_TRACKED,
-      baselineTexasDmv: BASELINE_TEXAS_DMV,
+      baselineTracked: baseTracked,
+      baselineTexasDmv: baseDmv,
+      baselineOverride: Boolean(override),
+      baselineObservedAt: override ? override.observedAt : null,
       activeMarkets: markets.length,
       markets,
     },
@@ -760,16 +1049,23 @@ function buildSnapshotFromLive({
     history: {
       texasDmv: series,
       expansions,
+      observedWeeklyGrowth: observedWeekly,
       observedMonthlyGrowth: observedMonthly,
       teslaOfficialMiles: milesHistory,
     },
     projections: {
       defaultScenario: 'base',
+      compounding: 'weekly',
+      milestonesMonths: PROJECTION_MONTHS.slice(),
+      weeksPerMilestone: { ...PROJECTION_WEEKS_BY_MONTH },
+      observedWeeklyGrowth: observedWeekly,
       scenarios: projections,
       explanation:
-        'Projections compound monthly from the current tracked fleet using the Tesla-cross-checked ' +
-        'miles/robotaxi/day rate (adjustable on the page). ' +
-        'Conservative +15%/mo, Base +25%/mo, Aggressive +40%/mo — early-stage rollout rates grounded in recent TxDMV growth, dampened from peak short-window CAGs.',
+        'Projections compound weekly from the current tracked fleet using the Tesla-cross-checked ' +
+        'miles/robotaxi/day rate (adjustable on the page): fleet × (1 + weeklyRate)^weeks, with ' +
+        '6 / 12 / 18 / 24 months = 26 / 52 / 78 / 104 weeks. ' +
+        'Scenario presets are weekly % rates (Conservative ~3.2%/wk, Base ~5.2%/wk, Aggressive ~7.9%/wk) ' +
+        '— roughly equivalent to the prior +15% / +25% / +40% monthly compounds — grounded in recent TxDMV growth and dampened from peak short-window CAGs.',
     },
   };
 }
@@ -902,8 +1198,173 @@ function normalizeApiPayload(data) {
 }
 
 /**
+ * Rebuild TxDMV history rows (from/to/delta) from a stored snapshot series,
+ * ensuring the latest `to` matches `texasDmv`.
+ */
+function dmvHistoryFromSnapshot(snapshot, texasDmv, observedAt) {
+  const target = Math.round(Number(texasDmv));
+  const series =
+    snapshot && snapshot.history && Array.isArray(snapshot.history.texasDmv)
+      ? snapshot.history.texasDmv
+      : [];
+  const hist = [];
+  for (let i = 0; i < series.length; i += 1) {
+    const p = series[i];
+    const to = Number(p && p.texasDmv);
+    if (!Number.isFinite(to)) continue;
+    const prevTo = i > 0 ? Number(series[i - 1].texasDmv) : to;
+    hist.push({
+      at: p.at || null,
+      from: Number.isFinite(prevTo) ? prevTo : to,
+      to,
+      delta: Number.isFinite(Number(p.delta)) ? Number(p.delta) : to - (Number.isFinite(prevTo) ? prevTo : to),
+      title: p.title || null,
+      link: p.link || null,
+    });
+  }
+  if (!hist.length) {
+    return [
+      {
+        at: observedAt || new Date().toISOString(),
+        from: target,
+        to: target,
+        delta: 0,
+      },
+    ];
+  }
+  const last = hist[hist.length - 1];
+  if (last.to !== target) {
+    hist.push({
+      at: observedAt || new Date().toISOString(),
+      from: last.to,
+      to: target,
+      delta: target - last.to,
+    });
+  }
+  return hist;
+}
+
+/**
+ * Apply a browser-verified fleet push: persist Blobs baseline override,
+ * optionally append Tesla miles, rebuild + store the v3 snapshot immediately.
+ * Pure rebuild uses the existing snapshot's TxDMV history (no RSS round-trip).
+ */
+async function applyFleetPush(event, payload) {
+  const existing = (await getSnapshot(event)) || loadStaticFallback();
+  const observedAt = payload.observedAt || new Date().toISOString();
+  const texasDmv =
+    payload.texasDmv != null
+      ? payload.texasDmv
+      : existing && existing.fleet && Number.isFinite(Number(existing.fleet.texasDmv))
+        ? Math.round(Number(existing.fleet.texasDmv))
+        : BASELINE_TEXAS_DMV;
+
+  const override = await setFleetBaselineOverride(event, {
+    baselineTracked: payload.fleetTracked,
+    baselineTexasDmv: texasDmv,
+    observedAt,
+  });
+
+  let priorTeslaHistory = [];
+  try {
+    priorTeslaHistory = await getTeslaMilesHistory(event);
+  } catch (_) {
+    priorTeslaHistory =
+      existing && existing.teslaOfficial && Array.isArray(existing.teslaOfficial.history)
+        ? existing.teslaOfficial.history
+        : [];
+  }
+
+  let teslaOfficial = null;
+  if (payload.teslaOfficialCumulative != null) {
+    teslaOfficial = {
+      cumulativeMiles: payload.teslaOfficialCumulative,
+      at: observedAt,
+      source: 'push',
+      sourceUrl: TESLA_ROBOTAXI_URL,
+    };
+  } else if (existing && existing.teslaOfficial && existing.teslaOfficial.cumulativeMiles) {
+    teslaOfficial = {
+      cumulativeMiles: existing.teslaOfficial.cumulativeMiles,
+      at: existing.teslaOfficial.at || observedAt,
+      source: existing.teslaOfficial.source || 'snapshot',
+      sourceUrl: existing.teslaOfficial.sourceUrl || TESLA_ROBOTAXI_URL,
+      totalMiles: existing.teslaOfficial.totalMiles,
+      milesPerMs: existing.teslaOfficial.milesPerMs,
+      lastMileageHourUtc: existing.teslaOfficial.lastMileageHourUtc,
+    };
+  } else {
+    teslaOfficial = { ...TESLA_OFFICIAL_SEED, at: observedAt };
+  }
+
+  const dmvHistory = dmvHistoryFromSnapshot(existing, texasDmv, observedAt);
+  const expansions =
+    existing && existing.history && Array.isArray(existing.history.expansions)
+      ? existing.history.expansions
+      : [];
+
+  const snapshot = buildSnapshotFromLive({
+    dmvHistory,
+    expansions,
+    fetchedAt: observedAt,
+    teslaOfficial,
+    teslaMilesHistory: priorTeslaHistory,
+    fleetBaselineOverride: override,
+  });
+
+  // Absolute push wins over additive formula when texasDmv matches the override anchor.
+  if (snapshot.fleet.tracked !== payload.fleetTracked) {
+    snapshot.fleet.tracked = payload.fleetTracked;
+    snapshot.fleet.markets = allocateMarkets(payload.fleetTracked, texasDmv);
+    snapshot.fleet.activeMarkets = snapshot.fleet.markets.length;
+    snapshot.fleet.trackedSource = 'baseline_override';
+    const pace = computeTeslaMilesPace({
+      history: snapshot.teslaOfficial.history,
+      current: {
+        cumulativeMiles: snapshot.teslaOfficial.cumulativeMiles,
+        at: snapshot.teslaOfficial.at,
+        source: snapshot.teslaOfficial.source,
+      },
+      fleet: payload.fleetTracked,
+    });
+    const milesPerDay =
+      pace && pace.impliedMilesPerRobotaxiDay != null && pace.impliedMilesPerRobotaxiDay > 0
+        ? pace.impliedMilesPerRobotaxiDay
+        : DEFAULT_MILES_PER_DAY;
+    snapshot.teslaOfficial.pace = pace;
+    snapshot.rates.defaultMilesPerDay = milesPerDay;
+    snapshot.rates.crossCheckedMilesPerDay = pace ? pace.impliedMilesPerRobotaxiDay : null;
+    snapshot.cash = computeCashMetrics({
+      fleet: payload.fleetTracked,
+      milesPerDay,
+      usdPerMile: USD_PER_MILE,
+      cumulativeMiles: snapshot.teslaOfficial.cumulativeMiles,
+    });
+    snapshot.projections.scenarios = buildScenarioProjections(payload.fleetTracked, milesPerDay);
+  }
+
+  if (snapshot.teslaOfficial && snapshot.teslaOfficial.history) {
+    try {
+      await setTeslaMilesHistory(event, snapshot.teslaOfficial.history);
+    } catch (_) {
+      /* history persistence is best-effort */
+    }
+  }
+
+  snapshot.fetch = {
+    ...(snapshot.fetch || {}),
+    via: 'fleet_push',
+    baselineOverride: true,
+  };
+
+  await setSnapshot(event, snapshot);
+  return snapshot;
+}
+
+/**
  * Fetch live Robotaxi Tracker + Tesla official miles and build a snapshot.
- * Pass `event` so Tesla miles history can be read/written in Netlify Blobs.
+ * Pass `event` so Tesla miles history + fleet baseline override can be read
+ * from Netlify Blobs (override prevents cron from reverting a live POST push).
  */
 async function fetchLiveSnapshot(event = null) {
   const updates = await fetchText(UPDATES_RSS);
@@ -938,11 +1399,17 @@ async function fetchLiveSnapshot(event = null) {
   }
 
   let priorTeslaHistory = [];
+  let fleetBaselineOverride = null;
   if (event) {
     try {
       priorTeslaHistory = await getTeslaMilesHistory(event);
     } catch (_) {
       priorTeslaHistory = [];
+    }
+    try {
+      fleetBaselineOverride = await getFleetBaselineOverride(event);
+    } catch (_) {
+      fleetBaselineOverride = null;
     }
   }
 
@@ -953,6 +1420,7 @@ async function fetchLiveSnapshot(event = null) {
     apiEnrichment,
     teslaOfficial,
     teslaMilesHistory: priorTeslaHistory,
+    fleetBaselineOverride,
   });
 
   if (event && snapshot.teslaOfficial && snapshot.teslaOfficial.history) {
@@ -969,6 +1437,7 @@ async function fetchLiveSnapshot(event = null) {
     historyPoints: dmvHistory.length,
     teslaMilesVia: teslaOfficial.fetchVia || teslaOfficial.source || null,
     teslaMilesStatus: teslaOfficial.fetchStatus,
+    baselineOverride: Boolean(fleetBaselineOverride),
   };
   return snapshot;
 }
@@ -985,10 +1454,13 @@ module.exports = {
   DEFAULT_MILES_PER_DAY,
   KEY_SNAPSHOT,
   KEY_TESLA_MILES_HISTORY,
+  KEY_FLEET_BASELINE_OVERRIDE,
   SCHEMA_VERSION,
   BASELINE_TEXAS_DMV,
   BASELINE_TRACKED,
   GROWTH_SCENARIOS,
+  PROJECTION_MONTHS,
+  PROJECTION_WEEKS_BY_MONTH,
   SEED_MARKETS,
   SEED_MILES,
   jsonResponse,
@@ -996,14 +1468,26 @@ module.exports = {
   setSnapshot,
   getTeslaMilesHistory,
   setTeslaMilesHistory,
+  getFleetBaselineOverride,
+  setFleetBaselineOverride,
+  normalizeFleetBaselineOverride,
+  timingSafeEqualString,
+  authorizeSyncToken,
+  parseFleetPushPayload,
+  setTestStore,
+  createMemoryStore,
   isCurrentSchema,
   loadStaticFallback,
   parseRssItems,
   parseTexasDmvHistory,
   parseMarketExpansions,
   computeCashMetrics,
+  monthsToWeeks,
+  weeklyToMonthlyEquivalent,
+  weeklyToAnnualized,
   projectGrowth,
   buildScenarioProjections,
+  estimateWeeklyGrowthFromHistory,
   estimateMonthlyGrowthFromHistory,
   trackedFleetFromTexasDmv,
   allocateMarkets,
@@ -1013,7 +1497,9 @@ module.exports = {
   computeTeslaMilesPace,
   mergeTeslaMilesReading,
   normalizeTeslaMilesHistory,
+  dmvHistoryFromSnapshot,
   buildSnapshotFromLive,
+  applyFleetPush,
   fetchTeslaOfficialMiles,
   fetchLiveSnapshot,
   stripHtml,

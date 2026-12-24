@@ -1,5 +1,6 @@
 /**
- * Unit tests: Robotaxi Tracker RSS parser, Tesla miles cross-check, $2/mile cash.
+ * Unit tests: Robotaxi Tracker RSS parser, Tesla miles cross-check, $2/mile cash,
+ * token-protected fleet push + Blobs baseline override.
  * Run: npm run test:robotaxi
  */
 const assert = require('assert');
@@ -10,6 +11,7 @@ const {
   BASELINE_TRACKED,
   SCHEMA_VERSION,
   KEY_SNAPSHOT,
+  KEY_FLEET_BASELINE_OVERRIDE,
   TESLA_OFFICIAL_SEED,
   TESLA_ROBOTAXI_URL,
   parseTexasDmvHistory,
@@ -17,7 +19,13 @@ const {
   computeCashMetrics,
   projectGrowth,
   buildScenarioProjections,
+  estimateWeeklyGrowthFromHistory,
   estimateMonthlyGrowthFromHistory,
+  monthsToWeeks,
+  weeklyToMonthlyEquivalent,
+  weeklyToAnnualized,
+  PROJECTION_MONTHS,
+  GROWTH_SCENARIOS,
   trackedFleetFromTexasDmv,
   allocateMarkets,
   extrapolateTeslaCounter,
@@ -25,20 +33,34 @@ const {
   parseTeslaRobotaxiMilesHtml,
   computeTeslaMilesPace,
   buildSnapshotFromLive,
+  authorizeSyncToken,
+  parseFleetPushPayload,
+  applyFleetPush,
+  getFleetBaselineOverride,
+  getSnapshot,
+  getTeslaMilesHistory,
+  setTestStore,
+  createMemoryStore,
   SEED_MARKETS,
 } = require('../netlify/functions/_lib/robotaxi');
+const robotaxiCash = require('../netlify/functions/robotaxi-cash');
 
 let passed = 0;
+/** Run serially so Blobs test-store stubs do not race across cases. */
+let chain = Promise.resolve();
+
 function test(name, fn) {
-  try {
-    fn();
-    passed += 1;
-    console.log('ok -', name);
-  } catch (err) {
-    console.error('FAIL -', name);
-    console.error(err && err.stack ? err.stack : err);
-    process.exitCode = 1;
-  }
+  chain = chain.then(async () => {
+    try {
+      await fn();
+      passed += 1;
+      console.log('ok -', name);
+    } catch (err) {
+      console.error('FAIL -', name);
+      console.error(err && err.stack ? err.stack : err);
+      process.exitCode = 1;
+    }
+  });
 }
 
 const SAMPLE_RSS = `<?xml version="1.0" encoding="UTF-8"?>
@@ -193,24 +215,82 @@ test('computeCashMetrics default miles/day fallback', () => {
   assert.strictEqual(cash.dailyCash, 10 * DEFAULT_MILES_PER_DAY * 2);
 });
 
-test('projectGrowth 6/12/18 months', () => {
+test('monthsToWeeks maps 6/12/18/24 → 26/52/78/104', () => {
+  assert.strictEqual(monthsToWeeks(6), 26);
+  assert.strictEqual(monthsToWeeks(12), 52);
+  assert.strictEqual(monthsToWeeks(18), 78);
+  assert.strictEqual(monthsToWeeks(24), 104);
+  assert.deepStrictEqual(PROJECTION_MONTHS, [6, 12, 18, 24]);
+});
+
+test('projectGrowth compounds weekly across 6/12/18/24 months', () => {
+  const weeklyRate = 0.052;
+  const milestones = projectGrowth({
+    fleet: 1000,
+    weeklyRate,
+    milesPerDay: 100,
+    usdPerMile: 2,
+  });
+  assert.strictEqual(milestones.length, 4);
+  assert.strictEqual(milestones[0].months, 6);
+  assert.strictEqual(milestones[0].weeks, 26);
+  assert.strictEqual(milestones[1].weeks, 52);
+  assert.strictEqual(milestones[2].weeks, 78);
+  assert.strictEqual(milestones[3].weeks, 104);
+  assert.strictEqual(
+    milestones[0].fleet,
+    Math.round(1000 * Math.pow(1 + weeklyRate, 26))
+  );
+  assert.strictEqual(
+    milestones[3].fleet,
+    Math.round(1000 * Math.pow(1 + weeklyRate, 104))
+  );
+  assert.strictEqual(milestones[0].annualCash, milestones[0].fleet * 100 * 2 * 365);
+  assert.strictEqual(milestones[0].weeklyRate, weeklyRate);
+  assert.ok(milestones[0].monthlyRateEquivalent > 0);
+  assert.ok(milestones[0].annualizedRate > milestones[0].monthlyRateEquivalent);
+});
+
+test('projectGrowth still accepts legacy monthlyRate (converted to weekly)', () => {
   const milestones = projectGrowth({
     fleet: 1000,
     monthlyRate: 0.25,
     milesPerDay: 100,
-    usdPerMile: 2,
   });
-  assert.strictEqual(milestones.length, 3);
-  assert.strictEqual(milestones[0].fleet, Math.round(1000 * Math.pow(1.25, 6)));
-  assert.strictEqual(milestones[0].annualCash, milestones[0].fleet * 100 * 2 * 365);
+  const expectedWeekly = Math.pow(1.25, 12 / 52) - 1;
+  assert.strictEqual(
+    milestones[0].fleet,
+    Math.round(1000 * Math.pow(1 + expectedWeekly, 26))
+  );
 });
 
-test('buildScenarioProjections exposes conservative/base/aggressive', () => {
+test('weekly ↔ monthly/annualized equivalents are consistent', () => {
+  const weekly = 0.052;
+  const monthly = weeklyToMonthlyEquivalent(weekly);
+  const annual = weeklyToAnnualized(weekly);
+  assert.ok(Math.abs(monthly - (Math.pow(1.052, 52 / 12) - 1)) < 1e-6);
+  assert.ok(Math.abs(annual - (Math.pow(1.052, 52) - 1)) < 1e-6);
+});
+
+test('buildScenarioProjections exposes weekly rates + 24-month milestones', () => {
   const sc = buildScenarioProjections(3451, 86.3);
   assert.ok(sc.conservative);
   assert.ok(sc.base);
   assert.ok(sc.aggressive);
-  assert.ok(sc.aggressive.milestones[2].fleet > sc.base.milestones[2].fleet);
+  assert.strictEqual(sc.base.weeklyRate, GROWTH_SCENARIOS.base.weeklyRate);
+  assert.strictEqual(sc.base.milestones.length, 4);
+  assert.strictEqual(sc.base.milestones[3].months, 24);
+  assert.ok(sc.aggressive.milestones[3].fleet > sc.base.milestones[3].fleet);
+  assert.ok(sc.base.monthlyRateEquivalent > 0);
+});
+
+test('estimateWeeklyGrowthFromHistory', () => {
+  const rate = estimateWeeklyGrowthFromHistory([
+    { at: '2026-11-25T00:00:00.000Z', from: 1500, to: 1500 },
+    { at: '2026-12-25T00:00:00.000Z', from: 1500, to: 3000 },
+  ]);
+  // 2× over 30 days → weekly = 2^(7/30) - 1 ≈ 0.1749, capped at 0.15
+  assert.strictEqual(rate, 0.15);
 });
 
 test('estimateMonthlyGrowthFromHistory', () => {
@@ -252,7 +332,16 @@ test('buildSnapshotFromLive wires Tesla cross-check into cash defaults', () => {
   assert.strictEqual(snap.cash.usdPerMile, 2);
   assert.ok(/tesla\.com\/robotaxi/i.test(snap.source.notes));
   assert.ok(snap.source.feeds.includes(TESLA_ROBOTAXI_URL));
+  assert.strictEqual(snap.projections.compounding, 'weekly');
   assert.strictEqual(snap.projections.scenarios.base.milestones[0].months, 6);
+  assert.strictEqual(snap.projections.scenarios.base.milestones[0].weeks, 26);
+  assert.strictEqual(snap.projections.scenarios.base.milestones.length, 4);
+  assert.strictEqual(snap.projections.scenarios.base.milestones[3].months, 24);
+  assert.ok(snap.projections.scenarios.base.weeklyRate > 0);
+  assert.ok(
+    snap.history.observedWeeklyGrowth == null ||
+      Number.isFinite(snap.history.observedWeeklyGrowth)
+  );
 });
 
 test('buildSnapshotFromLive grows tracked with a newer TxDMV point', () => {
@@ -294,6 +383,270 @@ test('live seed snapshot file matches Tesla cross-check invariants', () => {
   );
 });
 
-if (!process.exitCode) {
-  console.log(`\n${passed} tests passed`);
-}
+test('authorizeSyncToken returns 503 when ROBOTAXI_SYNC_TOKEN unset', () => {
+  const prev = process.env.ROBOTAXI_SYNC_TOKEN;
+  delete process.env.ROBOTAXI_SYNC_TOKEN;
+  try {
+    const res = authorizeSyncToken({
+      headers: { authorization: 'Bearer anything' },
+    });
+    assert.strictEqual(res.ok, false);
+    assert.strictEqual(res.status, 503);
+  } finally {
+    if (prev !== undefined) process.env.ROBOTAXI_SYNC_TOKEN = prev;
+    else delete process.env.ROBOTAXI_SYNC_TOKEN;
+  }
+});
+
+test('authorizeSyncToken returns 401 for missing or invalid bearer', () => {
+  const prev = process.env.ROBOTAXI_SYNC_TOKEN;
+  process.env.ROBOTAXI_SYNC_TOKEN = 'secret-token-value';
+  try {
+    assert.strictEqual(authorizeSyncToken({ headers: {} }).status, 401);
+    assert.strictEqual(
+      authorizeSyncToken({ headers: { authorization: 'Bearer wrong' } }).status,
+      401
+    );
+    assert.strictEqual(
+      authorizeSyncToken({ headers: { authorization: 'Basic secret-token-value' } }).status,
+      401
+    );
+    const ok = authorizeSyncToken({
+      headers: { authorization: 'Bearer secret-token-value' },
+    });
+    assert.strictEqual(ok.ok, true);
+  } finally {
+    if (prev !== undefined) process.env.ROBOTAXI_SYNC_TOKEN = prev;
+    else delete process.env.ROBOTAXI_SYNC_TOKEN;
+  }
+});
+
+test('parseFleetPushPayload rejects invalid bodies', () => {
+  assert.strictEqual(parseFleetPushPayload('').ok, false);
+  assert.strictEqual(parseFleetPushPayload('not-json').ok, false);
+  assert.strictEqual(parseFleetPushPayload('{}').ok, false);
+  assert.strictEqual(parseFleetPushPayload(JSON.stringify({ fleetTracked: 0 })).ok, false);
+  assert.strictEqual(parseFleetPushPayload(JSON.stringify({ fleetTracked: -1 })).ok, false);
+  assert.strictEqual(parseFleetPushPayload(JSON.stringify({ fleetTracked: 3.5 })).ok, false);
+  assert.strictEqual(
+    parseFleetPushPayload(JSON.stringify({ fleetTracked: 3510, texasDmv: -5 })).ok,
+    false
+  );
+  assert.strictEqual(
+    parseFleetPushPayload(
+      JSON.stringify({ fleetTracked: 3510, observedAt: 'not-a-date' })
+    ).ok,
+    false
+  );
+});
+
+test('parseFleetPushPayload accepts fleetTracked + optional fields', () => {
+  const parsed = parseFleetPushPayload(
+    JSON.stringify({
+      fleetTracked: 3510,
+      texasDmv: 2862,
+      teslaOfficialCumulative: 18100000,
+      observedAt: '2026-12-24T18:00:00.000Z',
+    })
+  );
+  assert.strictEqual(parsed.ok, true);
+  assert.strictEqual(parsed.fleetTracked, 3510);
+  assert.strictEqual(parsed.texasDmv, 2862);
+  assert.strictEqual(parsed.teslaOfficialCumulative, 18100000);
+  assert.strictEqual(parsed.observedAt, '2026-12-24T18:00:00.000Z');
+});
+
+test('trackedFleetFromTexasDmv uses Blobs override baseline when provided', () => {
+  const override = { baselineTracked: 3510, baselineTexasDmv: 2862 };
+  assert.strictEqual(trackedFleetFromTexasDmv(2862, override), 3510);
+  assert.strictEqual(trackedFleetFromTexasDmv(3000, override), 3510 + (3000 - 2862));
+  // Without override, hardcoded baseline still applies.
+  assert.strictEqual(trackedFleetFromTexasDmv(2862), 3451);
+});
+
+test('buildSnapshotFromLive honors fleetBaselineOverride (cron must not revert)', () => {
+  const hist = parseTexasDmvHistory(SAMPLE_RSS);
+  const snap = buildSnapshotFromLive({
+    dmvHistory: hist,
+    fetchedAt: '2026-12-24T18:00:00.000Z',
+    teslaOfficial: TESLA_OFFICIAL_SEED,
+    fleetBaselineOverride: {
+      baselineTracked: 3510,
+      baselineTexasDmv: 2862,
+      observedAt: '2026-12-24T17:00:00.000Z',
+    },
+  });
+  assert.strictEqual(snap.fleet.tracked, 3510);
+  assert.strictEqual(snap.fleet.baselineOverride, true);
+  assert.strictEqual(snap.fleet.baselineTracked, 3510);
+  assert.strictEqual(snap.fleet.trackedSource, 'baseline_override');
+  assert.strictEqual(
+    snap.fleet.markets.reduce((s, m) => s + m.tracked, 0),
+    3510
+  );
+  // Cross-checked mi/robotaxi/day uses the new fleet denominator.
+  const expectedMpd = Math.round((11022972 / 37 / 3510) * 10) / 10;
+  assert.strictEqual(snap.rates.crossCheckedMilesPerDay, expectedMpd);
+  assert.strictEqual(snap.cash.milesPerDay, expectedMpd);
+  assert.strictEqual(
+    snap.cash.dailyCash,
+    Math.round(3510 * expectedMpd * 2 * 100) / 100
+  );
+});
+
+test('POST handler returns 503 / 401 / 400 for auth and payload failures', async () => {
+  const prev = process.env.ROBOTAXI_SYNC_TOKEN;
+  delete process.env.ROBOTAXI_SYNC_TOKEN;
+  try {
+    const unconfigured = await robotaxiCash.handler({
+      httpMethod: 'POST',
+      headers: { authorization: 'Bearer x' },
+      body: JSON.stringify({ fleetTracked: 3510 }),
+    });
+    assert.strictEqual(unconfigured.statusCode, 503);
+  } finally {
+    process.env.ROBOTAXI_SYNC_TOKEN = 'test-sync-token';
+  }
+
+  try {
+    const missing = await robotaxiCash.handler({
+      httpMethod: 'POST',
+      headers: {},
+      body: JSON.stringify({ fleetTracked: 3510 }),
+    });
+    assert.strictEqual(missing.statusCode, 401);
+
+    const invalid = await robotaxiCash.handler({
+      httpMethod: 'POST',
+      headers: { authorization: 'Bearer wrong-token' },
+      body: JSON.stringify({ fleetTracked: 3510 }),
+    });
+    assert.strictEqual(invalid.statusCode, 401);
+
+    const badPayload = await robotaxiCash.handler({
+      httpMethod: 'POST',
+      headers: { authorization: 'Bearer test-sync-token' },
+      body: JSON.stringify({ fleetTracked: 'nope' }),
+    });
+    assert.strictEqual(badPayload.statusCode, 400);
+  } finally {
+    if (prev !== undefined) process.env.ROBOTAXI_SYNC_TOKEN = prev;
+    else delete process.env.ROBOTAXI_SYNC_TOKEN;
+  }
+});
+
+test('applyFleetPush stores override, updates fleet + cash, and survives rebuild', async () => {
+  const seed = require('../static/data/robotaxi-cash.json');
+  const store = createMemoryStore({
+    [KEY_SNAPSHOT]: JSON.stringify(seed),
+  });
+  setTestStore(store);
+  try {
+    const pushed = await applyFleetPush(
+      { /* fake event */ },
+      {
+        fleetTracked: 3510,
+        teslaOfficialCumulative: 18100000,
+        observedAt: '2026-12-24T18:00:00.000Z',
+      }
+    );
+
+    assert.strictEqual(pushed.ok, true);
+    assert.strictEqual(pushed.fleet.tracked, 3510);
+    assert.strictEqual(pushed.fleet.texasDmv, 2862); // kept from current snapshot
+    assert.strictEqual(pushed.fleet.baselineOverride, true);
+    assert.strictEqual(pushed.fleet.baselineTracked, 3510);
+    assert.strictEqual(
+      pushed.fleet.markets.reduce((s, m) => s + m.tracked, 0),
+      3510
+    );
+    assert.strictEqual(pushed.teslaOfficial.cumulativeMiles, 18100000);
+    assert.strictEqual(pushed.teslaOfficial.source, 'push');
+    assert.ok(pushed.rates.crossCheckedMilesPerDay != null);
+    assert.strictEqual(pushed.cash.usdPerMile, 2);
+    assert.strictEqual(
+      pushed.cash.dailyCash,
+      Math.round(3510 * pushed.cash.milesPerDay * 2 * 100) / 100
+    );
+
+    const override = await getFleetBaselineOverride({});
+    assert.deepStrictEqual(override, {
+      baselineTracked: 3510,
+      baselineTexasDmv: 2862,
+      observedAt: '2026-12-24T18:00:00.000Z',
+    });
+    assert.ok(store._data.has(KEY_FLEET_BASELINE_OVERRIDE));
+
+    const stored = await getSnapshot({});
+    assert.strictEqual(stored.fleet.tracked, 3510);
+
+    const milesHist = await getTeslaMilesHistory({});
+    assert.ok(milesHist.some((r) => r.cumulativeMiles === 18100000));
+
+    // Simulate a later scheduled sync rebuild that advances TxDMV — must keep override.
+    const advancedHist = parseTexasDmvHistory(SAMPLE_RSS).concat([
+      {
+        at: '2026-12-30T12:00:00.000Z',
+        from: 2862,
+        to: 3000,
+        delta: 138,
+      },
+    ]);
+    const afterCron = buildSnapshotFromLive({
+      dmvHistory: advancedHist,
+      teslaOfficial: {
+        cumulativeMiles: 18100000,
+        at: '2026-12-24T18:00:00.000Z',
+        source: 'push',
+      },
+      teslaMilesHistory: milesHist,
+      fleetBaselineOverride: override,
+    });
+    assert.strictEqual(afterCron.fleet.tracked, 3510 + (3000 - 2862));
+    assert.strictEqual(afterCron.fleet.baselineTracked, 3510);
+    assert.strictEqual(afterCron.fleet.baselineOverride, true);
+    assert.notStrictEqual(afterCron.fleet.tracked, BASELINE_TRACKED);
+    assert.notStrictEqual(afterCron.fleet.tracked, 3451 + (3000 - 2862));
+  } finally {
+    setTestStore(null);
+  }
+});
+
+test('POST /api/robotaxi-cash happy path returns 200 snapshot summary', async () => {
+  const prev = process.env.ROBOTAXI_SYNC_TOKEN;
+  process.env.ROBOTAXI_SYNC_TOKEN = 'test-sync-token';
+  const seed = require('../static/data/robotaxi-cash.json');
+  setTestStore(
+    createMemoryStore({
+      [KEY_SNAPSHOT]: JSON.stringify(seed),
+    })
+  );
+  try {
+    const res = await robotaxiCash.handler({
+      httpMethod: 'POST',
+      headers: { authorization: 'Bearer test-sync-token' },
+      body: JSON.stringify({
+        fleetTracked: 3510,
+        texasDmv: 2862,
+        observedAt: '2026-12-24T19:00:00.000Z',
+      }),
+    });
+    assert.strictEqual(res.statusCode, 200);
+    const body = JSON.parse(res.body);
+    assert.strictEqual(body.ok, true);
+    assert.strictEqual(body.fleet.tracked, 3510);
+    assert.ok(body.rates);
+    assert.ok(body.cash);
+    assert.strictEqual(body.updatedAt, '2026-12-24T19:00:00.000Z');
+  } finally {
+    setTestStore(null);
+    if (prev !== undefined) process.env.ROBOTAXI_SYNC_TOKEN = prev;
+    else delete process.env.ROBOTAXI_SYNC_TOKEN;
+  }
+});
+
+chain.then(() => {
+  if (!process.exitCode) {
+    console.log(`\n${passed} tests passed`);
+  }
+});
