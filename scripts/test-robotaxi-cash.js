@@ -6,12 +6,18 @@ const assert = require('assert');
 const {
   USD_PER_MILE,
   DEFAULT_MILES_PER_DAY,
+  BASELINE_TEXAS_DMV,
+  BASELINE_TRACKED,
+  SCHEMA_VERSION,
+  KEY_SNAPSHOT,
   parseTexasDmvHistory,
   parseMarketExpansions,
   computeCashMetrics,
   projectGrowth,
   buildScenarioProjections,
   estimateMonthlyGrowthFromHistory,
+  trackedFleetFromTexasDmv,
+  allocateMarkets,
   buildSnapshotFromLive,
   SEED_MARKETS,
 } = require('../netlify/functions/_lib/robotaxi');
@@ -61,6 +67,24 @@ test('USD_PER_MILE is $2', () => {
   assert.strictEqual(USD_PER_MILE, 2);
 });
 
+test('baseline anchors national fleet at 3,451 for TxDMV 2,862', () => {
+  assert.strictEqual(BASELINE_TEXAS_DMV, 2862);
+  assert.strictEqual(BASELINE_TRACKED, 3451);
+  assert.strictEqual(trackedFleetFromTexasDmv(2862), 3451);
+});
+
+test('tracked fleet advances additively with future TxDMV updates', () => {
+  assert.strictEqual(trackedFleetFromTexasDmv(3000), 3451 + (3000 - 2862));
+  assert.strictEqual(trackedFleetFromTexasDmv(2500), 3451 + (2500 - 2862));
+  // Never collapses back to the old 2,117 scaled-seed figure at the baseline DMV.
+  assert.notStrictEqual(trackedFleetFromTexasDmv(2862), 2117);
+});
+
+test('blob key / schema invalidate the old 2,117 cache', () => {
+  assert.strictEqual(KEY_SNAPSHOT, 'robotaxi-cash-v2');
+  assert.ok(SCHEMA_VERSION >= 2);
+});
+
 test('parseTexasDmvHistory extracts Tesla TxDMV points ascending', () => {
   const hist = parseTexasDmvHistory(SAMPLE_RSS);
   assert.strictEqual(hist.length, 2);
@@ -100,6 +124,17 @@ test('computeCashMetrics at $2/mile', () => {
   assert.strictEqual(cash.cumulativeCash, 2000);
 });
 
+test('computeCashMetrics for 3,451 fleet at $2/mile × 100 mi/day', () => {
+  const cash = computeCashMetrics({
+    fleet: 3451,
+    milesPerDay: 100,
+    usdPerMile: 2,
+  });
+  assert.strictEqual(cash.dailyMiles, 345100);
+  assert.strictEqual(cash.dailyCash, 690200);
+  assert.strictEqual(cash.annualCash, 251923000);
+});
+
 test('computeCashMetrics default miles/day', () => {
   const cash = computeCashMetrics({ fleet: 10 });
   assert.strictEqual(cash.milesPerDay, DEFAULT_MILES_PER_DAY);
@@ -128,7 +163,7 @@ test('projectGrowth 6/12/18 months', () => {
 });
 
 test('buildScenarioProjections exposes conservative/base/aggressive', () => {
-  const sc = buildScenarioProjections(2117, 100);
+  const sc = buildScenarioProjections(3451, 100);
   assert.ok(sc.conservative);
   assert.ok(sc.base);
   assert.ok(sc.aggressive);
@@ -150,6 +185,16 @@ test('estimateMonthlyGrowthFromHistory', () => {
   assert.strictEqual(rate, 0.5);
 });
 
+test('allocateMarkets sums to tracked fleet with Other U.S. residual', () => {
+  const markets = allocateMarkets(3451, 2862);
+  const sum = markets.reduce((s, m) => s + m.tracked, 0);
+  assert.strictEqual(sum, 3451);
+  const other = markets.find((m) => m.slug === 'other-us');
+  assert.ok(other, 'expected Other U.S. markets row');
+  assert.strictEqual(other.tracked, 3451 - 2862);
+  assert.ok(markets.length > SEED_MARKETS.length);
+});
+
 test('buildSnapshotFromLive wires cash at $2 and projections', () => {
   const hist = parseTexasDmvHistory(SAMPLE_RSS);
   const snap = buildSnapshotFromLive({
@@ -158,24 +203,66 @@ test('buildSnapshotFromLive wires cash at $2 and projections', () => {
     fetchedAt: '2026-12-24T00:00:00.000Z',
   });
   assert.strictEqual(snap.ok, true);
+  assert.strictEqual(snap.schemaVersion, SCHEMA_VERSION);
   assert.strictEqual(snap.source.url, 'https://robotaxitracker.com');
   assert.strictEqual(snap.fleet.texasDmv, 2862);
-  assert.ok(snap.fleet.tracked > 0);
-  assert.strictEqual(snap.fleet.activeMarkets, SEED_MARKETS.length);
+  assert.strictEqual(snap.fleet.tracked, 3451);
+  assert.strictEqual(snap.fleet.trackedSource, 'baseline_txdmv');
+  assert.strictEqual(snap.fleet.activeMarkets, SEED_MARKETS.length + 1);
+  assert.strictEqual(
+    snap.fleet.markets.reduce((s, m) => s + m.tracked, 0),
+    3451
+  );
   assert.strictEqual(snap.cash.usdPerMile, 2);
+  assert.strictEqual(snap.cash.dailyCash, 690200);
+  assert.strictEqual(snap.cash.annualCash, 251923000);
   assert.strictEqual(snap.cash.dailyCash, snap.fleet.tracked * 100 * 2);
+  assert.ok(/3,451/.test(snap.source.notes) || /3451/.test(snap.source.notes));
+  assert.ok(/Cloudflare/i.test(snap.source.notes));
   assert.strictEqual(snap.projections.defaultScenario, 'base');
   assert.strictEqual(snap.projections.scenarios.base.milestones[0].months, 6);
   assert.strictEqual(snap.projections.scenarios.base.milestones[1].months, 12);
   assert.strictEqual(snap.projections.scenarios.base.milestones[2].months, 18);
 });
 
-test('live seed snapshot file matches $2/mile invariant', () => {
+test('buildSnapshotFromLive grows tracked with a newer TxDMV point', () => {
+  const hist = parseTexasDmvHistory(SAMPLE_RSS).concat([
+    {
+      at: '2026-12-30T12:00:00.000Z',
+      from: 2862,
+      to: 3000,
+      delta: 138,
+      title: 'TxDMV: +138 Teslas added',
+      link: 'https://robotaxitracker.com/updates',
+    },
+  ]);
+  const snap = buildSnapshotFromLive({
+    dmvHistory: hist,
+    fetchedAt: '2026-12-30T12:00:00.000Z',
+  });
+  assert.strictEqual(snap.fleet.texasDmv, 3000);
+  assert.strictEqual(snap.fleet.tracked, 3589);
+  assert.strictEqual(
+    snap.fleet.markets.reduce((s, m) => s + m.tracked, 0),
+    3589
+  );
+});
+
+test('live seed snapshot file matches $2/mile invariant at 3,451', () => {
   const seeded = require('../static/data/robotaxi-cash.json');
+  assert.ok(Number(seeded.schemaVersion) >= 2);
+  assert.strictEqual(seeded.fleet.tracked, 3451);
+  assert.strictEqual(seeded.fleet.texasDmv, 2862);
   assert.strictEqual(seeded.cash.usdPerMile, 2);
+  assert.strictEqual(seeded.cash.dailyCash, 690200);
+  assert.strictEqual(seeded.cash.annualCash, 251923000);
   assert.strictEqual(
     seeded.cash.dailyCash,
     seeded.fleet.tracked * seeded.cash.milesPerDay * 2
+  );
+  assert.strictEqual(
+    seeded.fleet.markets.reduce((s, m) => s + m.tracked, 0),
+    3451
   );
   assert.ok(seeded.fleet.texasDmv >= 1500);
   assert.ok(Array.isArray(seeded.history.texasDmv));

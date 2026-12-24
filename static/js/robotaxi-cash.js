@@ -429,7 +429,7 @@
       .catch(function () {
         // Keep Hugo-seeded markup; still wire interactions with fallback math
         state.data = {
-          fleet: { tracked: 2117, texasDmv: 2862, activeMarkets: 8, markets: [] },
+          fleet: { tracked: 3451, texasDmv: 2862, activeMarkets: 9, markets: [] },
           rates: { defaultMilesPerDay: 100, usdPerMile: 2 },
           miles: { estimatedCumulative: 7000000 },
           history: { texasDmv: [] },

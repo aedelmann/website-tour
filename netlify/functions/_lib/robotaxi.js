@@ -27,7 +27,19 @@ const USD_PER_MILE = 2;
 const DEFAULT_MILES_PER_DAY = 100;
 
 const BLOB_STORE = 'tesla';
-const KEY_SNAPSHOT = 'robotaxi-cash';
+/** Bumped key so production Blobs never serve the pre-baseline 2,117 snapshot. */
+const KEY_SNAPSHOT = 'robotaxi-cash-v2';
+/** Snapshots below this version are treated as missing (forces rebuild). */
+const SCHEMA_VERSION = 2;
+
+/**
+ * National tracked-fleet baseline calibrated to Robotaxi Tracker's U.S. count
+ * when Texas DMV Tesla registrations were 2,862. Live JSON APIs are behind
+ * Cloudflare from hosting IPs, so daily sync advances this baseline with the
+ * public TxDMV RSS feed instead of re-deriving from the old city seed.
+ */
+const BASELINE_TEXAS_DMV = 2862;
+const BASELINE_TRACKED = 3451;
 
 /** Scenario monthly growth rates for 6 / 12 / 18 month projections. */
 const GROWTH_SCENARIOS = {
@@ -47,6 +59,11 @@ const SEED_MARKETS = [
   { name: 'Miami', slug: 'miami', tracked: 21 },
   { name: 'Orlando', slug: 'orlando', tracked: 15 },
 ];
+
+const OTHER_US_MARKET = {
+  name: 'Other U.S. markets (CA/AZ/etc.)',
+  slug: 'other-us',
+};
 
 /** Tesla Robotaxi Safety Report (via Robotaxi Tracker news, Oct 18, 2026 cutoff). */
 const SEED_MILES = {
@@ -82,12 +99,19 @@ function robotaxiStore(event) {
   return getStore({ name: BLOB_STORE });
 }
 
+function isCurrentSchema(snapshot) {
+  return Boolean(snapshot) && Number(snapshot.schemaVersion) >= SCHEMA_VERSION;
+}
+
 async function getSnapshot(event) {
   const store = robotaxiStore(event);
   const raw = await store.get(KEY_SNAPSHOT, { type: 'text' });
   if (!raw) return null;
   try {
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    // Reject stale schema so a leftover 2,117 blob cannot be served.
+    if (!isCurrentSchema(parsed)) return null;
+    return parsed;
   } catch {
     return null;
   }
@@ -95,7 +119,11 @@ async function getSnapshot(event) {
 
 async function setSnapshot(event, snapshot) {
   const store = robotaxiStore(event);
-  await store.set(KEY_SNAPSHOT, JSON.stringify(snapshot));
+  const withSchema = {
+    ...snapshot,
+    schemaVersion: SCHEMA_VERSION,
+  };
+  await store.set(KEY_SNAPSHOT, JSON.stringify(withSchema));
 }
 
 function loadStaticFallback() {
@@ -334,6 +362,50 @@ function sumTracked(markets) {
 }
 
 /**
+ * Advance the national tracked fleet from the calibrated baseline as TxDMV moves.
+ * Additive keeps CA/AZ/etc. headroom stable: tracked - texasDmv = 589 at baseline.
+ */
+function trackedFleetFromTexasDmv(texasDmv) {
+  const dmv = Number(texasDmv);
+  if (!Number.isFinite(dmv) || dmv < 0) return BASELINE_TRACKED;
+  return Math.max(0, Math.round(BASELINE_TRACKED + (dmv - BASELINE_TEXAS_DMV)));
+}
+
+/**
+ * Distribute trackedFleet across known seed cities + an Other U.S. bucket so
+ * totals are transparent and always sum to the national tracked figure.
+ * Known cities scale to fill (trackedFleet - other), where other is the
+ * non-Texas national residual (stable under the additive baseline).
+ */
+function allocateMarkets(trackedFleet, texasDmv, seedMarkets = SEED_MARKETS) {
+  const target = Math.max(0, Math.round(Number(trackedFleet) || 0));
+  const dmv = Number.isFinite(Number(texasDmv)) ? Math.max(0, Math.round(Number(texasDmv))) : 0;
+  // Non-Texas residual: at baseline 3451 - 2862 = 589; stays flat under additive updates.
+  const otherFleet = Math.max(0, target - dmv);
+  const knownTarget = Math.max(0, target - otherFleet);
+  const seedSum = sumTracked(seedMarkets) || 1;
+  const scale = knownTarget / seedSum;
+  const markets = scaleMarkets(seedMarkets, scale);
+  // Absorb rounding drift into the largest known market so the table sums exactly.
+  const drift = knownTarget - sumTracked(markets);
+  if (drift !== 0 && markets.length) {
+    let largest = 0;
+    for (let i = 1; i < markets.length; i += 1) {
+      if (markets[i].tracked > markets[largest].tracked) largest = i;
+    }
+    markets[largest] = {
+      ...markets[largest],
+      tracked: Math.max(0, markets[largest].tracked + drift),
+    };
+  }
+  markets.push({
+    ...OTHER_US_MARKET,
+    tracked: otherFleet,
+  });
+  return markets;
+}
+
+/**
  * Build a full public snapshot from live RSS (+ optional API enrichment).
  */
 function buildSnapshotFromLive({
@@ -343,22 +415,21 @@ function buildSnapshotFromLive({
   apiEnrichment = null,
 }) {
   const history = Array.isArray(dmvHistory) ? dmvHistory : [];
-  const latestDmv = history.length ? history[history.length - 1].to : null;
+  const latestDmv = history.length ? history[history.length - 1].to : BASELINE_TEXAS_DMV;
 
-  // Seed tracked city counts (Dec 8 public tracker page) scaled by TxDMV growth since then.
-  const seedDmv = 1958;
-  const seedTracked = sumTracked(SEED_MARKETS);
-  const scale =
-    latestDmv && seedDmv > 0 ? Math.max(0.5, Math.min(3, latestDmv / seedDmv)) : 1;
-  let markets = scaleMarkets(SEED_MARKETS, scale);
-  let trackedFleet = sumTracked(markets);
-  let trackedSource = 'scaled_seed';
+  // National tracked fleet: calibrated baseline (3,451 @ TxDMV 2,862), advanced
+  // daily with RSS — not re-derived from the Dec 8 city seed (that path produced 2,117).
+  let trackedFleet = trackedFleetFromTexasDmv(latestDmv);
+  let markets = allocateMarkets(trackedFleet, latestDmv);
+  let trackedSource = 'baseline_txdmv';
 
   if (apiEnrichment && Number.isFinite(apiEnrichment.trackedFleet) && apiEnrichment.trackedFleet > 0) {
     trackedFleet = apiEnrichment.trackedFleet;
     trackedSource = 'api';
     if (Array.isArray(apiEnrichment.markets) && apiEnrichment.markets.length) {
       markets = apiEnrichment.markets;
+    } else {
+      markets = allocateMarkets(trackedFleet, latestDmv);
     }
   }
 
@@ -382,6 +453,7 @@ function buildSnapshotFromLive({
 
   return {
     ok: true,
+    schemaVersion: SCHEMA_VERSION,
     updatedAt: fetchedAt,
     source: {
       name: 'Robotaxi Tracker',
@@ -389,8 +461,10 @@ function buildSnapshotFromLive({
       attribution: 'Data and fleet figures from Robotaxi Tracker (https://robotaxitracker.com).',
       feeds: [UPDATES_RSS, NEWS_RSS, LLMS_TXT],
       notes:
-        'Texas DMV registrations are synced daily from the public updates feed. ' +
-        'Tracked in-service city counts start from a published Robotaxi Tracker snapshot and scale with TxDMV growth unless a live API enrichment is available. ' +
+        'National tracked fleet baseline (3,451) is calibrated to Robotaxi Tracker’s U.S. fleet count ' +
+        'at Texas DMV 2,862 and advances daily with Robotaxi Tracker’s Texas DMV RSS feed because the ' +
+        'JSON API (/v1/api/*, /data/*.json, /vehicles) is behind Cloudflare from hosting IPs. ' +
+        'Known city counts scale to the Texas DMV total; the remainder is listed as Other U.S. markets (CA/AZ/etc.). ' +
         'Cash uses $2 USD per mile with an adjustable miles-per-robotaxi-per-day assumption.',
     },
     rates: {
@@ -401,6 +475,8 @@ function buildSnapshotFromLive({
       tracked: trackedFleet,
       trackedSource,
       texasDmv: latestDmv,
+      baselineTracked: BASELINE_TRACKED,
+      baselineTexasDmv: BASELINE_TEXAS_DMV,
       activeMarkets: markets.length,
       markets,
     },
@@ -549,12 +625,17 @@ module.exports = {
   NEWS_RSS,
   USD_PER_MILE,
   DEFAULT_MILES_PER_DAY,
+  KEY_SNAPSHOT,
+  SCHEMA_VERSION,
+  BASELINE_TEXAS_DMV,
+  BASELINE_TRACKED,
   GROWTH_SCENARIOS,
   SEED_MARKETS,
   SEED_MILES,
   jsonResponse,
   getSnapshot,
   setSnapshot,
+  isCurrentSchema,
   loadStaticFallback,
   parseRssItems,
   parseTexasDmvHistory,
@@ -563,6 +644,8 @@ module.exports = {
   projectGrowth,
   buildScenarioProjections,
   estimateMonthlyGrowthFromHistory,
+  trackedFleetFromTexasDmv,
+  allocateMarkets,
   buildSnapshotFromLive,
   fetchLiveSnapshot,
   stripHtml,

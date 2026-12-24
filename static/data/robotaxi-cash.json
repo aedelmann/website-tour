@@ -1,6 +1,7 @@
 {
   "ok": true,
-  "updatedAt": "2026-12-24T18:48:48.429Z",
+  "schemaVersion": 2,
+  "updatedAt": "2026-12-24T18:57:29.772Z",
   "source": {
     "name": "Robotaxi Tracker",
     "url": "https://robotaxitracker.com",
@@ -10,57 +11,64 @@
       "https://robotaxitracker.com/news/rss.xml",
       "https://robotaxitracker.com/llms.txt"
     ],
-    "notes": "Texas DMV registrations are synced daily from the public updates feed. Tracked in-service city counts start from a published Robotaxi Tracker snapshot and scale with TxDMV growth unless a live API enrichment is available. Cash uses $2 USD per mile with an adjustable miles-per-robotaxi-per-day assumption."
+    "notes": "National tracked fleet baseline (3,451) is calibrated to Robotaxi Tracker’s U.S. fleet count at Texas DMV 2,862 and advances daily with Robotaxi Tracker’s Texas DMV RSS feed because the JSON API (/v1/api/*, /data/*.json, /vehicles) is behind Cloudflare from hosting IPs. Known city counts scale to the Texas DMV total; the remainder is listed as Other U.S. markets (CA/AZ/etc.). Cash uses $2 USD per mile with an adjustable miles-per-robotaxi-per-day assumption."
   },
   "rates": {
     "usdPerMile": 2,
     "defaultMilesPerDay": 100
   },
   "fleet": {
-    "tracked": 2117,
-    "trackedSource": "scaled_seed",
+    "tracked": 3451,
+    "trackedSource": "baseline_txdmv",
     "texasDmv": 2862,
-    "activeMarkets": 8,
+    "baselineTracked": 3451,
+    "baselineTexasDmv": 2862,
+    "activeMarkets": 9,
     "markets": [
       {
         "name": "Austin",
         "slug": "austin",
-        "tracked": 1218
+        "tracked": 1646
       },
       {
         "name": "Dallas",
         "slug": "dallas",
-        "tracked": 393
+        "tracked": 532
       },
       {
         "name": "Houston",
         "slug": "houston",
-        "tracked": 234
+        "tracked": 316
       },
       {
         "name": "San Antonio",
         "slug": "san-antonio",
-        "tracked": 96
+        "tracked": 130
       },
       {
         "name": "Fort Worth",
         "slug": "fort-worth",
-        "tracked": 82
+        "tracked": 111
       },
       {
         "name": "Tampa",
         "slug": "tampa",
-        "tracked": 41
+        "tracked": 55
       },
       {
         "name": "Miami",
         "slug": "miami",
-        "tracked": 31
+        "tracked": 42
       },
       {
         "name": "Orlando",
         "slug": "orlando",
-        "tracked": 22
+        "tracked": 30
+      },
+      {
+        "name": "Other U.S. markets (CA/AZ/etc.)",
+        "slug": "other-us",
+        "tracked": 589
       }
     ]
   },
@@ -101,11 +109,11 @@
   "cash": {
     "usdPerMile": 2,
     "milesPerDay": 100,
-    "fleet": 2117,
-    "dailyMiles": 211700,
-    "dailyCash": 423400,
-    "monthlyCash": 12702000,
-    "annualCash": 154541000,
+    "fleet": 3451,
+    "dailyMiles": 345100,
+    "dailyCash": 690200,
+    "monthlyCash": 20706000,
+    "annualCash": 251923000,
     "cumulativeMiles": 7000000,
     "cumulativeCash": 14000000
   },
@@ -295,27 +303,27 @@
         "milestones": [
           {
             "months": 6,
-            "fleet": 4897,
+            "fleet": 7982,
             "monthlyRate": 0.15,
-            "dailyCash": 979400,
-            "monthlyCash": 29382000,
-            "annualCash": 357481000
+            "dailyCash": 1596400,
+            "monthlyCash": 47892000,
+            "annualCash": 582686000
           },
           {
             "months": 12,
-            "fleet": 11326,
+            "fleet": 18464,
             "monthlyRate": 0.15,
-            "dailyCash": 2265200,
-            "monthlyCash": 67956000,
-            "annualCash": 826798000
+            "dailyCash": 3692800,
+            "monthlyCash": 110784000,
+            "annualCash": 1347872000
           },
           {
             "months": 18,
-            "fleet": 26199,
+            "fleet": 42708,
             "monthlyRate": 0.15,
-            "dailyCash": 5239800,
-            "monthlyCash": 157194000,
-            "annualCash": 1912527000
+            "dailyCash": 8541600,
+            "monthlyCash": 256248000,
+            "annualCash": 3117684000
           }
         ]
       },
@@ -326,27 +334,27 @@
         "milestones": [
           {
             "months": 6,
-            "fleet": 8076,
+            "fleet": 13165,
             "monthlyRate": 0.25,
-            "dailyCash": 1615200,
-            "monthlyCash": 48456000,
-            "annualCash": 589548000
+            "dailyCash": 2633000,
+            "monthlyCash": 78990000,
+            "annualCash": 961045000
           },
           {
             "months": 12,
-            "fleet": 30806,
+            "fleet": 50219,
             "monthlyRate": 0.25,
-            "dailyCash": 6161200,
-            "monthlyCash": 184836000,
-            "annualCash": 2248838000
+            "dailyCash": 10043800,
+            "monthlyCash": 301314000,
+            "annualCash": 3665987000
           },
           {
             "months": 18,
-            "fleet": 117517,
+            "fleet": 191569,
             "monthlyRate": 0.25,
-            "dailyCash": 23503400,
-            "monthlyCash": 705102000,
-            "annualCash": 8578741000
+            "dailyCash": 38313800,
+            "monthlyCash": 1149414000,
+            "annualCash": 13984537000
           }
         ]
       },
@@ -357,36 +365,31 @@
         "milestones": [
           {
             "months": 6,
-            "fleet": 15940,
+            "fleet": 25984,
             "monthlyRate": 0.4,
-            "dailyCash": 3188000,
-            "monthlyCash": 95640000,
-            "annualCash": 1163620000
+            "dailyCash": 5196800,
+            "monthlyCash": 155904000,
+            "annualCash": 1896832000
           },
           {
             "months": 12,
-            "fleet": 120021,
+            "fleet": 195651,
             "monthlyRate": 0.4,
-            "dailyCash": 24004200,
-            "monthlyCash": 720126000,
-            "annualCash": 8761533000
+            "dailyCash": 39130200,
+            "monthlyCash": 1173906000,
+            "annualCash": 14282523000
           },
           {
             "months": 18,
-            "fleet": 903703,
+            "fleet": 1473159,
             "monthlyRate": 0.4,
-            "dailyCash": 180740600,
-            "monthlyCash": 5422218000,
-            "annualCash": 65970319000
+            "dailyCash": 294631800,
+            "monthlyCash": 8838954000,
+            "annualCash": 107540607000
           }
         ]
       }
     },
     "explanation": "Projections compound monthly from the current tracked fleet. Conservative +15%/mo, Base +25%/mo, Aggressive +40%/mo — early-stage rollout rates grounded in recent TxDMV growth, dampened from peak short-window CAGs."
-  },
-  "fetch": {
-    "updatesRssStatus": 200,
-    "apiEnrichment": false,
-    "historyPoints": 24
   }
 }
