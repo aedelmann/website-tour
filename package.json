@@ -5,7 +5,8 @@
   "scripts": {
     "test:geocode": "node scripts/test-nominatim-score.js",
     "test:eur": "node scripts/test-session-eur.js",
-    "test": "npm run test:geocode && npm run test:eur"
+    "test:robotaxi": "node scripts/test-robotaxi-cash.js",
+    "test": "npm run test:geocode && npm run test:eur && npm run test:robotaxi"
   },
   "dependencies": {
     "@netlify/blobs": "^9.1.2"

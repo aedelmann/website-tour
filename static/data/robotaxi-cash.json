@@ -1,0 +1,392 @@
+{
+  "ok": true,
+  "updatedAt": "2026-12-24T18:48:48.429Z",
+  "source": {
+    "name": "Robotaxi Tracker",
+    "url": "https://robotaxitracker.com",
+    "attribution": "Data and fleet figures from Robotaxi Tracker (https://robotaxitracker.com).",
+    "feeds": [
+      "https://robotaxitracker.com/updates/rss.xml",
+      "https://robotaxitracker.com/news/rss.xml",
+      "https://robotaxitracker.com/llms.txt"
+    ],
+    "notes": "Texas DMV registrations are synced daily from the public updates feed. Tracked in-service city counts start from a published Robotaxi Tracker snapshot and scale with TxDMV growth unless a live API enrichment is available. Cash uses $2 USD per mile with an adjustable miles-per-robotaxi-per-day assumption."
+  },
+  "rates": {
+    "usdPerMile": 2,
+    "defaultMilesPerDay": 100
+  },
+  "fleet": {
+    "tracked": 2117,
+    "trackedSource": "scaled_seed",
+    "texasDmv": 2862,
+    "activeMarkets": 8,
+    "markets": [
+      {
+        "name": "Austin",
+        "slug": "austin",
+        "tracked": 1218
+      },
+      {
+        "name": "Dallas",
+        "slug": "dallas",
+        "tracked": 393
+      },
+      {
+        "name": "Houston",
+        "slug": "houston",
+        "tracked": 234
+      },
+      {
+        "name": "San Antonio",
+        "slug": "san-antonio",
+        "tracked": 96
+      },
+      {
+        "name": "Fort Worth",
+        "slug": "fort-worth",
+        "tracked": 82
+      },
+      {
+        "name": "Tampa",
+        "slug": "tampa",
+        "tracked": 41
+      },
+      {
+        "name": "Miami",
+        "slug": "miami",
+        "tracked": 31
+      },
+      {
+        "name": "Orlando",
+        "slug": "orlando",
+        "tracked": 22
+      }
+    ]
+  },
+  "miles": {
+    "reportedCumulative": 3112541,
+    "reportedThrough": "2026-10-18",
+    "estimatedBy": "2026-11-17",
+    "estimatedCumulative": 7000000,
+    "sourceUrl": "https://robotaxitracker.com/news/tesla-robotaxi-safety-report-driverless-miles",
+    "byCity": [
+      {
+        "name": "Austin",
+        "miles": 2118015
+      },
+      {
+        "name": "Dallas",
+        "miles": 608130
+      },
+      {
+        "name": "Houston",
+        "miles": 225964
+      },
+      {
+        "name": "Orlando",
+        "miles": 61053
+      },
+      {
+        "name": "Tampa",
+        "miles": 53117
+      },
+      {
+        "name": "Miami",
+        "miles": 46262
+      }
+    ],
+    "note": "Cumulative miles from Tesla Robotaxi Safety Report (via Robotaxi Tracker). Estimated cumulative (~7M by Nov 17, 2026) is Robotaxi Tracker’s published estimate; not refreshed live."
+  },
+  "cash": {
+    "usdPerMile": 2,
+    "milesPerDay": 100,
+    "fleet": 2117,
+    "dailyMiles": 211700,
+    "dailyCash": 423400,
+    "monthlyCash": 12702000,
+    "annualCash": 154541000,
+    "cumulativeMiles": 7000000,
+    "cumulativeCash": 14000000
+  },
+  "history": {
+    "texasDmv": [
+      {
+        "at": "2026-11-25T03:42:15.000Z",
+        "texasDmv": 1520,
+        "delta": 13
+      },
+      {
+        "at": "2026-11-25T03:42:55.000Z",
+        "texasDmv": 1556,
+        "delta": 36
+      },
+      {
+        "at": "2026-11-26T19:31:07.000Z",
+        "texasDmv": 1590,
+        "delta": 34
+      },
+      {
+        "at": "2026-11-26T19:31:48.000Z",
+        "texasDmv": 1639,
+        "delta": 49
+      },
+      {
+        "at": "2026-11-26T19:32:28.000Z",
+        "texasDmv": 1688,
+        "delta": 49
+      },
+      {
+        "at": "2026-11-26T19:33:09.000Z",
+        "texasDmv": 1739,
+        "delta": 51
+      },
+      {
+        "at": "2026-11-26T19:33:51.000Z",
+        "texasDmv": 1789,
+        "delta": 50
+      },
+      {
+        "at": "2026-11-26T19:34:33.000Z",
+        "texasDmv": 1841,
+        "delta": 52
+      },
+      {
+        "at": "2026-12-03T03:30:30.000Z",
+        "texasDmv": 1866,
+        "delta": 25
+      },
+      {
+        "at": "2026-12-03T03:31:11.000Z",
+        "texasDmv": 1928,
+        "delta": 62
+      },
+      {
+        "at": "2026-12-03T03:31:52.000Z",
+        "texasDmv": 1958,
+        "delta": 30
+      },
+      {
+        "at": "2026-12-11T23:57:57.000Z",
+        "texasDmv": 1997,
+        "delta": 39
+      },
+      {
+        "at": "2026-12-11T23:58:38.000Z",
+        "texasDmv": 2037,
+        "delta": 40
+      },
+      {
+        "at": "2026-12-11T23:59:18.000Z",
+        "texasDmv": 2058,
+        "delta": 21
+      },
+      {
+        "at": "2026-12-12T00:03:17.000Z",
+        "texasDmv": 2078,
+        "delta": 20
+      },
+      {
+        "at": "2026-12-12T00:03:57.000Z",
+        "texasDmv": 2090,
+        "delta": 12
+      },
+      {
+        "at": "2026-12-12T00:19:57.000Z",
+        "texasDmv": 2116,
+        "delta": 26
+      },
+      {
+        "at": "2026-12-12T00:20:38.000Z",
+        "texasDmv": 2158,
+        "delta": 42
+      },
+      {
+        "at": "2026-12-12T00:21:21.000Z",
+        "texasDmv": 2207,
+        "delta": 49
+      },
+      {
+        "at": "2026-12-12T00:22:02.000Z",
+        "texasDmv": 2254,
+        "delta": 47
+      },
+      {
+        "at": "2026-12-12T00:22:46.000Z",
+        "texasDmv": 2295,
+        "delta": 41
+      },
+      {
+        "at": "2026-12-18T14:48:13.000Z",
+        "texasDmv": 2347,
+        "delta": 52
+      },
+      {
+        "at": "2026-12-18T23:33:43.000Z",
+        "texasDmv": 2446,
+        "delta": 99
+      },
+      {
+        "at": "2026-12-23T12:10:22.000Z",
+        "texasDmv": 2862,
+        "delta": 416
+      }
+    ],
+    "expansions": [
+      {
+        "at": "2026-12-07T19:15:00.000Z",
+        "title": "Tesla expands Miami Robotaxi area by 110% to 125 square miles, reaching Miami Beach and South Miami",
+        "link": "https://robotaxitracker.com/news/tesla-robotaxi-expands-miami-to-miami-beach",
+        "city": "Miami",
+        "squareMiles": 125
+      },
+      {
+        "at": "2026-12-02T22:15:00.000Z",
+        "title": "Tesla expands Austin Robotaxi area by 56% to 690 square miles, reaching Round Rock and Cedar Park",
+        "link": "https://robotaxitracker.com/news/tesla-robotaxi-expands-austin-round-rock-cedar-park",
+        "city": "Austin",
+        "squareMiles": 690
+      },
+      {
+        "at": "2026-12-07T19:15:00.000Z",
+        "title": "Tesla expands Miami Robotaxi area by 110% to 125 square miles, reaching Miami Beach and South Miami",
+        "link": "https://robotaxitracker.com/news/tesla-robotaxi-expands-miami-to-miami-beach",
+        "city": "Miami",
+        "squareMiles": 125
+      },
+      {
+        "at": "2026-12-07T12:00:00.000Z",
+        "title": "Tesla expanded Miami +65.3 sq mi",
+        "link": "https://robotaxitracker.com/map?city=miami&asof=2026-12-07",
+        "city": "Miami",
+        "squareMiles": null
+      },
+      {
+        "at": "2026-12-02T22:15:00.000Z",
+        "title": "Tesla expands Austin Robotaxi area by 56% to 690 square miles, reaching Round Rock and Cedar Park",
+        "link": "https://robotaxitracker.com/news/tesla-robotaxi-expands-austin-round-rock-cedar-park",
+        "city": "Austin",
+        "squareMiles": 690
+      },
+      {
+        "at": "2026-12-02T12:00:00.000Z",
+        "title": "Tesla expanded Austin +248 sq mi",
+        "link": "https://robotaxitracker.com/map?city=austin&asof=2026-12-02",
+        "city": "Austin",
+        "squareMiles": null
+      },
+      {
+        "at": "2026-11-25T12:00:00.000Z",
+        "title": "Tesla expanded Dallas +68.4 sq mi",
+        "link": "https://robotaxitracker.com/map?city=dallas&asof=2026-11-25",
+        "city": "Dallas",
+        "squareMiles": null
+      }
+    ],
+    "observedMonthlyGrowth": 0.5
+  },
+  "projections": {
+    "defaultScenario": "base",
+    "scenarios": {
+      "conservative": {
+        "id": "conservative",
+        "label": "Conservative",
+        "monthlyRate": 0.15,
+        "milestones": [
+          {
+            "months": 6,
+            "fleet": 4897,
+            "monthlyRate": 0.15,
+            "dailyCash": 979400,
+            "monthlyCash": 29382000,
+            "annualCash": 357481000
+          },
+          {
+            "months": 12,
+            "fleet": 11326,
+            "monthlyRate": 0.15,
+            "dailyCash": 2265200,
+            "monthlyCash": 67956000,
+            "annualCash": 826798000
+          },
+          {
+            "months": 18,
+            "fleet": 26199,
+            "monthlyRate": 0.15,
+            "dailyCash": 5239800,
+            "monthlyCash": 157194000,
+            "annualCash": 1912527000
+          }
+        ]
+      },
+      "base": {
+        "id": "base",
+        "label": "Base",
+        "monthlyRate": 0.25,
+        "milestones": [
+          {
+            "months": 6,
+            "fleet": 8076,
+            "monthlyRate": 0.25,
+            "dailyCash": 1615200,
+            "monthlyCash": 48456000,
+            "annualCash": 589548000
+          },
+          {
+            "months": 12,
+            "fleet": 30806,
+            "monthlyRate": 0.25,
+            "dailyCash": 6161200,
+            "monthlyCash": 184836000,
+            "annualCash": 2248838000
+          },
+          {
+            "months": 18,
+            "fleet": 117517,
+            "monthlyRate": 0.25,
+            "dailyCash": 23503400,
+            "monthlyCash": 705102000,
+            "annualCash": 8578741000
+          }
+        ]
+      },
+      "aggressive": {
+        "id": "aggressive",
+        "label": "Aggressive",
+        "monthlyRate": 0.4,
+        "milestones": [
+          {
+            "months": 6,
+            "fleet": 15940,
+            "monthlyRate": 0.4,
+            "dailyCash": 3188000,
+            "monthlyCash": 95640000,
+            "annualCash": 1163620000
+          },
+          {
+            "months": 12,
+            "fleet": 120021,
+            "monthlyRate": 0.4,
+            "dailyCash": 24004200,
+            "monthlyCash": 720126000,
+            "annualCash": 8761533000
+          },
+          {
+            "months": 18,
+            "fleet": 903703,
+            "monthlyRate": 0.4,
+            "dailyCash": 180740600,
+            "monthlyCash": 5422218000,
+            "annualCash": 65970319000
+          }
+        ]
+      }
+    },
+    "explanation": "Projections compound monthly from the current tracked fleet. Conservative +15%/mo, Base +25%/mo, Aggressive +40%/mo — early-stage rollout rates grounded in recent TxDMV growth, dampened from peak short-window CAGs."
+  },
+  "fetch": {
+    "updatesRssStatus": 200,
+    "apiEnrichment": false,
+    "historyPoints": 24
+  }
+}
