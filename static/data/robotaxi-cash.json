@@ -27,6 +27,8 @@
     "texasDmv": 2862,
     "baselineTracked": 3451,
     "baselineTexasDmv": 2862,
+    "baselineOverride": false,
+    "baselineObservedAt": null,
     "activeMarkets": 9,
     "markets": [
       {
@@ -324,7 +326,8 @@
         "squareMiles": null
       }
     ],
-    "observedMonthlyGrowth": 0.5,
+    "observedWeeklyGrowth": 0.15,
+    "observedMonthlyGrowth": 0.832416,
     "teslaOfficialMiles": [
       {
         "at": "2026-12-24T00:00:00.000Z",
@@ -335,101 +338,196 @@
   },
   "projections": {
     "defaultScenario": "base",
+    "compounding": "weekly",
+    "milestonesMonths": [
+      6,
+      12,
+      18,
+      24
+    ],
+    "weeksPerMilestone": {
+      "6": 26,
+      "12": 52,
+      "18": 78,
+      "24": 104
+    },
+    "observedWeeklyGrowth": 0.15,
     "scenarios": {
       "conservative": {
         "id": "conservative",
         "label": "Conservative",
-        "monthlyRate": 0.15,
+        "weeklyRate": 0.032,
+        "monthlyRateEquivalent": 0.146248,
+        "annualizedRate": 4.144513,
+        "monthlyRate": 0.146248,
         "milestones": [
           {
             "months": 6,
-            "fleet": 7982,
-            "monthlyRate": 0.15,
-            "dailyCash": 1377693.2,
-            "monthlyCash": 41330796,
-            "annualCash": 502858018
+            "weeks": 26,
+            "fleet": 7827,
+            "weeklyRate": 0.032,
+            "monthlyRateEquivalent": 0.146248,
+            "annualizedRate": 4.144513,
+            "monthlyRate": 0.146248,
+            "dailyCash": 1350940.2,
+            "monthlyCash": 40528206,
+            "annualCash": 493093173
           },
           {
             "months": 12,
-            "fleet": 18464,
-            "monthlyRate": 0.15,
-            "dailyCash": 3186886.4,
-            "monthlyCash": 95606592,
-            "annualCash": 1163213536
+            "weeks": 52,
+            "fleet": 17754,
+            "weeklyRate": 0.032,
+            "monthlyRateEquivalent": 0.146248,
+            "annualizedRate": 4.144513,
+            "monthlyRate": 0.146248,
+            "dailyCash": 3064340.4,
+            "monthlyCash": 91930212,
+            "annualCash": 1118484246
           },
           {
             "months": 18,
-            "fleet": 42708,
-            "monthlyRate": 0.15,
-            "dailyCash": 7371400.8,
-            "monthlyCash": 221142024,
-            "annualCash": 2690561292
+            "weeks": 78,
+            "fleet": 40268,
+            "weeklyRate": 0.032,
+            "monthlyRateEquivalent": 0.146248,
+            "annualizedRate": 4.144513,
+            "monthlyRate": 0.146248,
+            "dailyCash": 6950256.8,
+            "monthlyCash": 208507704,
+            "annualCash": 2536843732
+          },
+          {
+            "months": 24,
+            "weeks": 104,
+            "fleet": 91334,
+            "weeklyRate": 0.032,
+            "monthlyRateEquivalent": 0.146248,
+            "annualizedRate": 4.144513,
+            "monthlyRate": 0.146248,
+            "dailyCash": 15764248.4,
+            "monthlyCash": 472927452,
+            "annualCash": 5753950666
           }
         ]
       },
       "base": {
         "id": "base",
         "label": "Base",
-        "monthlyRate": 0.25,
+        "weeklyRate": 0.052,
+        "monthlyRateEquivalent": 0.245666,
+        "annualizedRate": 12.957848,
+        "monthlyRate": 0.245666,
         "milestones": [
           {
             "months": 6,
-            "fleet": 13165,
-            "monthlyRate": 0.25,
-            "dailyCash": 2272279,
-            "monthlyCash": 68168370,
-            "annualCash": 829381835
+            "weeks": 26,
+            "fleet": 12893,
+            "weeklyRate": 0.052,
+            "monthlyRateEquivalent": 0.245666,
+            "annualizedRate": 12.957848,
+            "monthlyRate": 0.245666,
+            "dailyCash": 2225331.8,
+            "monthlyCash": 66759954,
+            "annualCash": 812246107
           },
           {
             "months": 12,
-            "fleet": 50219,
-            "monthlyRate": 0.25,
-            "dailyCash": 8667799.4,
-            "monthlyCash": 260033982,
-            "annualCash": 3163746781
+            "weeks": 52,
+            "fleet": 48169,
+            "weeklyRate": 0.052,
+            "monthlyRateEquivalent": 0.245666,
+            "annualizedRate": 12.957848,
+            "monthlyRate": 0.245666,
+            "dailyCash": 8313969.4,
+            "monthlyCash": 249419082,
+            "annualCash": 3034598831
           },
           {
             "months": 18,
-            "fleet": 191569,
-            "monthlyRate": 0.25,
-            "dailyCash": 33064809.4,
-            "monthlyCash": 991944282,
-            "annualCash": 12068655431
+            "weeks": 78,
+            "fleet": 179959,
+            "weeklyRate": 0.052,
+            "monthlyRateEquivalent": 0.245666,
+            "annualizedRate": 12.957848,
+            "monthlyRate": 0.245666,
+            "dailyCash": 31060923.4,
+            "monthlyCash": 931827702,
+            "annualCash": 11337237041
+          },
+          {
+            "months": 24,
+            "weeks": 104,
+            "fleet": 672329,
+            "weeklyRate": 0.052,
+            "monthlyRateEquivalent": 0.245666,
+            "annualizedRate": 12.957848,
+            "monthlyRate": 0.245666,
+            "dailyCash": 116043985.4,
+            "monthlyCash": 3481319562,
+            "annualCash": 42356054671
           }
         ]
       },
       "aggressive": {
         "id": "aggressive",
         "label": "Aggressive",
-        "monthlyRate": 0.4,
+        "weeklyRate": 0.079,
+        "monthlyRateEquivalent": 0.39025,
+        "annualizedRate": 51.133289,
+        "monthlyRate": 0.39025,
         "milestones": [
           {
             "months": 6,
-            "fleet": 25984,
-            "monthlyRate": 0.4,
-            "dailyCash": 4484838.4,
-            "monthlyCash": 134545152,
-            "annualCash": 1636966016
+            "weeks": 26,
+            "fleet": 24917,
+            "weeklyRate": 0.079,
+            "monthlyRateEquivalent": 0.39025,
+            "annualizedRate": 51.133289,
+            "monthlyRate": 0.39025,
+            "dailyCash": 4300674.2,
+            "monthlyCash": 129020226,
+            "annualCash": 1569746083
           },
           {
             "months": 12,
-            "fleet": 195651,
-            "monthlyRate": 0.4,
-            "dailyCash": 33769362.6,
-            "monthlyCash": 1013080878,
-            "annualCash": 12325817349
+            "weeks": 52,
+            "fleet": 179912,
+            "weeklyRate": 0.079,
+            "monthlyRateEquivalent": 0.39025,
+            "annualizedRate": 51.133289,
+            "monthlyRate": 0.39025,
+            "dailyCash": 31052811.2,
+            "monthlyCash": 931584336,
+            "annualCash": 11334276088
           },
           {
             "months": 18,
-            "fleet": 1473159,
-            "monthlyRate": 0.4,
-            "dailyCash": 254267243.4,
-            "monthlyCash": 7628017302,
-            "annualCash": 92807543841
+            "weeks": 78,
+            "fleet": 1299025,
+            "weeklyRate": 0.079,
+            "monthlyRateEquivalent": 0.39025,
+            "annualizedRate": 51.133289,
+            "monthlyRate": 0.39025,
+            "dailyCash": 224211715,
+            "monthlyCash": 6726351450,
+            "annualCash": 81837275975
+          },
+          {
+            "months": 24,
+            "weeks": 104,
+            "fleet": 9379403,
+            "weeklyRate": 0.079,
+            "monthlyRateEquivalent": 0.39025,
+            "annualizedRate": 51.133289,
+            "monthlyRate": 0.39025,
+            "dailyCash": 1618884957.8,
+            "monthlyCash": 48566548734,
+            "annualCash": 590893009597
           }
         ]
       }
     },
-    "explanation": "Projections compound monthly from the current tracked fleet using the Tesla-cross-checked miles/robotaxi/day rate (adjustable on the page). Conservative +15%/mo, Base +25%/mo, Aggressive +40%/mo — early-stage rollout rates grounded in recent TxDMV growth, dampened from peak short-window CAGs."
+    "explanation": "Projections compound weekly from the current tracked fleet using the Tesla-cross-checked miles/robotaxi/day rate (adjustable on the page): fleet × (1 + weeklyRate)^weeks, with 6 / 12 / 18 / 24 months = 26 / 52 / 78 / 104 weeks. Scenario presets are weekly % rates (Conservative ~3.2%/wk, Base ~5.2%/wk, Aggressive ~7.9%/wk) — roughly equivalent to the prior +15% / +25% / +40% monthly compounds — grounded in recent TxDMV growth and dampened from peak short-window CAGs."
   }
 }

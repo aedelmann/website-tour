@@ -90,12 +90,27 @@
             <div class="rtx-stage rtx-reveal" style="--delay: 0.08s">
                 <div class="rtx-stage-head">
                     <h2>Fleet growth → cash</h2>
-                    <p>Texas DMV Tesla registrations from Robotaxi Tracker, plus 6 / 12 / 18 month projections at the Tesla-cross-checked utilization.</p>
+                    <p>Texas DMV Tesla registrations from Robotaxi Tracker, plus 6 / 12 / 18 / 24 month projections compounding weekly at the Tesla-cross-checked utilization.</p>
                 </div>
-                <div class="rtx-scenario-row" role="group" aria-label="Growth scenario">
-                    <button type="button" class="rtx-scenario is-active" data-scenario="conservative">Conservative</button>
-                    <button type="button" class="rtx-scenario" data-scenario="base">Base</button>
-                    <button type="button" class="rtx-scenario" data-scenario="aggressive">Aggressive</button>
+                <div class="rtx-scenario-row" role="group" aria-label="Weekly growth scenario">
+                    <button type="button" class="rtx-scenario is-active" data-scenario="conservative" data-weekly="3.2">Conservative · 3.2%/wk</button>
+                    <button type="button" class="rtx-scenario" data-scenario="base" data-weekly="5.2">Base · 5.2%/wk</button>
+                    <button type="button" class="rtx-scenario" data-scenario="aggressive" data-weekly="7.9">Aggressive · 7.9%/wk</button>
+                </div>
+                <div class="rtx-growth-controls">
+                    <div class="rtx-observed">
+                        <span class="rtx-observed-label">Observed weekly growth (TxDMV history)</span>
+                        <strong data-rtx="observed-weekly">—</strong>
+                    </div>
+                    <label class="rtx-slider-label" for="rtxWeeklyGrowth">
+                        <span>Weekly growth rate</span>
+                        <strong><span data-rtx="weekly-label">5.2</span>% / wk</strong>
+                    </label>
+                    <input id="rtxWeeklyGrowth" class="rtx-slider" type="range" min="0" max="15" step="0.1" value="5.2" />
+                    <p class="rtx-growth-equiv mb-0">
+                        ≈ <span data-rtx="monthly-equiv">25.0</span>% / mo compound
+                        · <span data-rtx="annual-equiv">—</span>% / yr annualized
+                    </p>
                 </div>
                 <div class="rtx-chart-wrap">
                     <canvas id="rtxGrowthChart" width="800" height="360" aria-label="Historical Tesla fleet growth and projected curve"></canvas>
@@ -106,6 +121,7 @@
                     <span class="rtx-leg rtx-leg--m6"></span> +6 mo
                     <span class="rtx-leg rtx-leg--m12"></span> +12 mo
                     <span class="rtx-leg rtx-leg--m18"></span> +18 mo
+                    <span class="rtx-leg rtx-leg--m24"></span> +24 mo
                 </p>
             </div>
         </div>
@@ -151,28 +167,40 @@
     </div>
 
     <div class="row g-4 mb-4">
-        <div class="col-md-4">
+        <div class="col-md-6 col-xl-3">
             <article class="rtx-milestone rtx-reveal" style="--delay: 0.1s" data-milestone="6">
-                <div class="rtx-milestone-when">+6 months</div>
-                <div class="rtx-milestone-fleet"><span data-rtx="m6-fleet">13,165</span> <em>robotaxis</em></div>
-                <div class="rtx-milestone-cash">$<span data-rtx="m6-annual">829,381,835</span> <small>/ yr</small></div>
-                <p>Projected annual cash at $2 / mile</p>
+                <div class="rtx-milestone-when">+6 months · 26 weeks</div>
+                <div class="rtx-milestone-fleet"><span data-rtx="m6-fleet">—</span> <em>robotaxis</em></div>
+                <div class="rtx-milestone-cash">$<span data-rtx="m6-daily">—</span> <small>/ day</small></div>
+                <div class="rtx-milestone-cash rtx-milestone-cash--annual">$<span data-rtx="m6-annual">—</span> <small>/ yr</small></div>
+                <p>Projected cash at $2 / mile</p>
             </article>
         </div>
-        <div class="col-md-4">
-            <article class="rtx-milestone rtx-milestone--mid rtx-reveal" style="--delay: 0.16s" data-milestone="12">
-                <div class="rtx-milestone-when">+12 months</div>
-                <div class="rtx-milestone-fleet"><span data-rtx="m12-fleet">50,219</span> <em>robotaxis</em></div>
-                <div class="rtx-milestone-cash">$<span data-rtx="m12-annual">3,163,746,781</span> <small>/ yr</small></div>
-                <p>Projected annual cash at $2 / mile</p>
+        <div class="col-md-6 col-xl-3">
+            <article class="rtx-milestone rtx-milestone--mid rtx-reveal" style="--delay: 0.14s" data-milestone="12">
+                <div class="rtx-milestone-when">+12 months · 52 weeks</div>
+                <div class="rtx-milestone-fleet"><span data-rtx="m12-fleet">—</span> <em>robotaxis</em></div>
+                <div class="rtx-milestone-cash">$<span data-rtx="m12-daily">—</span> <small>/ day</small></div>
+                <div class="rtx-milestone-cash rtx-milestone-cash--annual">$<span data-rtx="m12-annual">—</span> <small>/ yr</small></div>
+                <p>Projected cash at $2 / mile</p>
             </article>
         </div>
-        <div class="col-md-4">
-            <article class="rtx-milestone rtx-milestone--far rtx-reveal" style="--delay: 0.22s" data-milestone="18">
-                <div class="rtx-milestone-when">+18 months</div>
-                <div class="rtx-milestone-fleet"><span data-rtx="m18-fleet">191,569</span> <em>robotaxis</em></div>
-                <div class="rtx-milestone-cash">$<span data-rtx="m18-annual">12,068,655,431</span> <small>/ yr</small></div>
-                <p>Projected annual cash at $2 / mile</p>
+        <div class="col-md-6 col-xl-3">
+            <article class="rtx-milestone rtx-milestone--far rtx-reveal" style="--delay: 0.18s" data-milestone="18">
+                <div class="rtx-milestone-when">+18 months · 78 weeks</div>
+                <div class="rtx-milestone-fleet"><span data-rtx="m18-fleet">—</span> <em>robotaxis</em></div>
+                <div class="rtx-milestone-cash">$<span data-rtx="m18-daily">—</span> <small>/ day</small></div>
+                <div class="rtx-milestone-cash rtx-milestone-cash--annual">$<span data-rtx="m18-annual">—</span> <small>/ yr</small></div>
+                <p>Projected cash at $2 / mile</p>
+            </article>
+        </div>
+        <div class="col-md-6 col-xl-3">
+            <article class="rtx-milestone rtx-milestone--max rtx-reveal" style="--delay: 0.22s" data-milestone="24">
+                <div class="rtx-milestone-when">+24 months · 104 weeks</div>
+                <div class="rtx-milestone-fleet"><span data-rtx="m24-fleet">—</span> <em>robotaxis</em></div>
+                <div class="rtx-milestone-cash">$<span data-rtx="m24-daily">—</span> <small>/ day</small></div>
+                <div class="rtx-milestone-cash rtx-milestone-cash--annual">$<span data-rtx="m24-annual">—</span> <small>/ yr</small></div>
+                <p>Projected cash at $2 / mile</p>
             </article>
         </div>
     </div>
@@ -218,7 +246,7 @@
             <li>Fleet advances daily with Robotaxi Tracker’s Texas DMV RSS feed (<code>updates/rss.xml</code>) because the live JSON API (<code>/v1/api/*</code>, <code>/data/*.json</code>, <code>/vehicles</code>) is behind Cloudflare from hosting IPs.</li>
             <li>Official cumulative autonomous miles sync daily from <a href="https://www.tesla.com/robotaxi" target="_blank" rel="noopener">tesla.com/robotaxi</a> (counter API when reachable, otherwise HTML parse / seeded reading). Rolling history in Blobs yields live daily miles once consecutive snapshots exist; Day-1 uses the latest historical milestone (prefer ~7M by Nov 17, else 3.1M through Oct 18).</li>
             <li>Known city counts scale to the current Texas DMV total; the remainder is listed as <strong>Other U.S. markets (CA/AZ/etc.)</strong> so the market table always sums to the national tracked fleet.</li>
-            <li>Growth scenarios compound monthly: Conservative +15%, Base +25%, Aggressive +40%.</li>
+            <li>Growth scenarios compound <strong>weekly</strong>: fleet × (1 + weeklyRate)<sup>weeks</sup>, with 6 / 12 / 18 / 24 months = 26 / 52 / 78 / 104 weeks. Presets: Conservative ~3.2%/wk, Base ~5.2%/wk, Aggressive ~7.9%/wk (roughly equivalent to the prior +15% / +25% / +40% monthly compounds). The weekly growth slider dials any rate and shows the equivalent monthly / annualized compound.</li>
         </ul>
         <p class="rtx-source mb-0">
             Sources:
@@ -233,5 +261,5 @@
 {{ end }}
 
 {{ define "scripts" }}
-<script src="/js/robotaxi-cash.js?v=3" defer></script>
+<script src="/js/robotaxi-cash.js?v=4" defer></script>
 {{ end }}

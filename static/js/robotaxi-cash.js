@@ -7,11 +7,20 @@
   'use strict';
 
   var USD_PER_MILE = 2;
+  var MILESTONE_MONTHS = [6, 12, 18, 24];
+  var WEEKS_BY_MONTH = { 6: 26, 12: 52, 18: 78, 24: 104 };
+  var SCENARIO_WEEKLY_PCT = {
+    conservative: 3.2,
+    base: 5.2,
+    aggressive: 7.9,
+  };
+
   var state = {
     data: null,
     scenario: 'base',
     milesPerDay: 86.3,
     crossCheckedMpd: 86.3,
+    weeklyGrowthPct: 5.2,
   };
 
   function formatInt(n) {
@@ -24,6 +33,16 @@
     return (Math.round(v * 10) / 10).toLocaleString('en-US', {
       minimumFractionDigits: Number.isInteger(Math.round(v * 10) / 10) ? 0 : 1,
       maximumFractionDigits: 1,
+    });
+  }
+
+  function formatPct(n, digits) {
+    var v = Number(n);
+    if (!Number.isFinite(v)) return '—';
+    var d = digits == null ? 1 : digits;
+    return v.toLocaleString('en-US', {
+      minimumFractionDigits: d,
+      maximumFractionDigits: d,
     });
   }
 
@@ -49,26 +68,73 @@
     };
   }
 
-  function project(fleet, months, monthlyRate, milesPerDay) {
-    var f = fleet * Math.pow(1 + monthlyRate, months);
+  function monthsToWeeks(months) {
+    if (WEEKS_BY_MONTH[months] != null) return WEEKS_BY_MONTH[months];
+    return Math.round(months * (52 / 12));
+  }
+
+  function weeklyPctToDecimal(pct) {
+    return Number(pct) / 100;
+  }
+
+  function weeklyToMonthlyPct(weeklyPct) {
+    var r = weeklyPctToDecimal(weeklyPct);
+    return (Math.pow(1 + r, 52 / 12) - 1) * 100;
+  }
+
+  function weeklyToAnnualPct(weeklyPct) {
+    var r = weeklyPctToDecimal(weeklyPct);
+    return (Math.pow(1 + r, 52) - 1) * 100;
+  }
+
+  function project(fleet, months, weeklyPct, milesPerDay) {
+    var weeks = monthsToWeeks(months);
+    var f = fleet * Math.pow(1 + weeklyPctToDecimal(weeklyPct), weeks);
     var c = cashFromFleet(f, milesPerDay);
     return {
       fleet: Math.round(f),
+      weeks: weeks,
       annualCash: c.annualCash,
       dailyCash: c.dailyCash,
     };
   }
 
-  function scenarioRate(data, id) {
-    var sc = data && data.projections && data.projections.scenarios && data.projections.scenarios[id];
-    return sc ? sc.monthlyRate : id === 'aggressive' ? 0.4 : id === 'conservative' ? 0.15 : 0.25;
+  function scenarioWeeklyPct(data, id) {
+    var sc =
+      data && data.projections && data.projections.scenarios && data.projections.scenarios[id];
+    if (sc && sc.weeklyRate != null) return Number(sc.weeklyRate) * 100;
+    if (SCENARIO_WEEKLY_PCT[id] != null) return SCENARIO_WEEKLY_PCT[id];
+    return SCENARIO_WEEKLY_PCT.base;
+  }
+
+  function matchScenario(weeklyPct) {
+    var ids = Object.keys(SCENARIO_WEEKLY_PCT);
+    for (var i = 0; i < ids.length; i++) {
+      if (Math.abs(SCENARIO_WEEKLY_PCT[ids[i]] - weeklyPct) < 0.05) return ids[i];
+    }
+    return 'custom';
+  }
+
+  function observedWeeklyPct(data) {
+    if (data && data.projections && data.projections.observedWeeklyGrowth != null) {
+      return Number(data.projections.observedWeeklyGrowth) * 100;
+    }
+    if (data && data.history && data.history.observedWeeklyGrowth != null) {
+      return Number(data.history.observedWeeklyGrowth) * 100;
+    }
+    return null;
   }
 
   function crossCheckedRate(data) {
     if (data && data.rates && data.rates.crossCheckedMilesPerDay != null) {
       return Number(data.rates.crossCheckedMilesPerDay);
     }
-    if (data && data.teslaOfficial && data.teslaOfficial.pace && data.teslaOfficial.pace.impliedMilesPerRobotaxiDay != null) {
+    if (
+      data &&
+      data.teslaOfficial &&
+      data.teslaOfficial.pace &&
+      data.teslaOfficial.pace.impliedMilesPerRobotaxiDay != null
+    ) {
       return Number(data.teslaOfficial.pace.impliedMilesPerRobotaxiDay);
     }
     if (data && data.rates && data.rates.defaultMilesPerDay != null) {
@@ -94,6 +160,21 @@
     }
   }
 
+  function updateGrowthMeta() {
+    setText('[data-rtx="weekly-label"]', formatPct(state.weeklyGrowthPct, 1));
+    setText('[data-rtx="monthly-equiv"]', formatPct(weeklyToMonthlyPct(state.weeklyGrowthPct), 1));
+    setText('[data-rtx="annual-equiv"]', formatPct(weeklyToAnnualPct(state.weeklyGrowthPct), 0));
+
+    var matched = matchScenario(state.weeklyGrowthPct);
+    state.scenario = matched;
+    document.querySelectorAll('.rtx-scenario').forEach(function (btn) {
+      btn.classList.toggle(
+        'is-active',
+        matched !== 'custom' && btn.getAttribute('data-scenario') === matched
+      );
+    });
+  }
+
   function renderCash() {
     var data = state.data;
     if (!data || !data.fleet) return;
@@ -116,14 +197,15 @@
     setText('[data-rtx="daily-cash"]', formatInt(c.dailyCash));
     setText('[data-rtx="annual-cash"]', formatInt(c.annualCash));
 
-    var rate = scenarioRate(data, state.scenario);
-    [6, 12, 18].forEach(function (m) {
-      var p = project(fleet, m, rate, state.milesPerDay);
+    MILESTONE_MONTHS.forEach(function (m) {
+      var p = project(fleet, m, state.weeklyGrowthPct, state.milesPerDay);
       setText('[data-rtx="m' + m + '-fleet"]', formatInt(p.fleet));
+      setText('[data-rtx="m' + m + '-daily"]', formatInt(p.dailyCash));
       setText('[data-rtx="m' + m + '-annual"]', formatInt(p.annualCash));
     });
 
     updateUtilMeta();
+    updateGrowthMeta();
     drawChart();
   }
 
@@ -207,7 +289,7 @@
 
     var hist = (data.history && data.history.texasDmv) || [];
     var fleet0 = data.fleet.tracked || data.fleet.texasDmv || 0;
-    var rate = scenarioRate(data, state.scenario);
+    var weeklyDec = weeklyPctToDecimal(state.weeklyGrowthPct);
     var now = Date.now();
     var points = hist
       .filter(function (p) {
@@ -217,10 +299,11 @@
         return { t: Date.parse(p.at), y: p.texasDmv, kind: 'hist' };
       });
 
-    var milestones = [6, 12, 18].map(function (m) {
-      var f = Math.round(fleet0 * Math.pow(1 + rate, m));
+    var milestones = MILESTONE_MONTHS.map(function (m) {
+      var weeks = monthsToWeeks(m);
+      var f = Math.round(fleet0 * Math.pow(1 + weeklyDec, weeks));
       return {
-        t: now + m * 30.44 * 86400000,
+        t: now + weeks * 7 * 86400000,
         y: f,
         kind: 'proj',
         label: '+' + m + 'm',
@@ -228,10 +311,10 @@
     });
 
     var curve = [{ t: now, y: fleet0, kind: 'proj' }];
-    for (var i = 1; i <= 18; i++) {
+    for (var w = 1; w <= 104; w++) {
       curve.push({
-        t: now + i * 30.44 * 86400000,
-        y: fleet0 * Math.pow(1 + rate, i),
+        t: now + w * 7 * 86400000,
+        y: fleet0 * Math.pow(1 + weeklyDec, w),
         kind: 'proj',
       });
     }
@@ -248,10 +331,10 @@
     if (yMax <= 0) yMax = 1;
 
     var pad = { l: 54, r: 18, t: 24, b: 36 };
-    var w = cssW - pad.l - pad.r;
+    var wPlot = cssW - pad.l - pad.r;
     var h = cssH - pad.t - pad.b;
     function x(t) {
-      return pad.l + ((t - tMin) / (tMax - tMin || 1)) * w;
+      return pad.l + ((t - tMin) / (tMax - tMin || 1)) * wPlot;
     }
     function y(v) {
       return pad.t + h - (v / yMax) * h;
@@ -263,7 +346,7 @@
       var gy = pad.t + (h * g) / 4;
       ctx.beginPath();
       ctx.moveTo(pad.l, gy);
-      ctx.lineTo(pad.l + w, gy);
+      ctx.lineTo(pad.l + wPlot, gy);
       ctx.stroke();
       ctx.fillStyle = '#78716c';
       ctx.font = '11px "Plus Jakarta Sans", system-ui, sans-serif';
@@ -293,7 +376,12 @@
     ctx.stroke();
     ctx.setLineDash([]);
 
-    var colors = { '+6m': '#4d7c5a', '+12m': '#0d9488', '+18m': '#b45309' };
+    var colors = {
+      '+6m': '#4d7c5a',
+      '+12m': '#0d9488',
+      '+18m': '#b45309',
+      '+24m': '#334155',
+    };
     milestones.forEach(function (m) {
       var px = x(m.t);
       var py = y(m.y);
@@ -328,12 +416,19 @@
     state.milesPerDay = state.crossCheckedMpd;
     state.scenario =
       (data.projections && data.projections.defaultScenario) || 'base';
+    state.weeklyGrowthPct = scenarioWeeklyPct(data, state.scenario);
 
     setText('[data-rtx="tracked"]', formatInt(data.fleet.tracked));
     setText('[data-rtx="tracked-pill"]', formatInt(data.fleet.tracked));
     setText('[data-rtx="tracked-inline"]', formatInt(data.fleet.tracked));
-    setText('[data-rtx="markets"]', formatInt(data.fleet.activeMarkets || (data.fleet.markets || []).length));
-    setText('[data-rtx="markets-pill"]', formatInt(data.fleet.activeMarkets || (data.fleet.markets || []).length));
+    setText(
+      '[data-rtx="markets"]',
+      formatInt(data.fleet.activeMarkets || (data.fleet.markets || []).length)
+    );
+    setText(
+      '[data-rtx="markets-pill"]',
+      formatInt(data.fleet.activeMarkets || (data.fleet.markets || []).length)
+    );
     setText('[data-rtx="texas-dmv"]', formatInt(data.fleet.texasDmv));
     if (data.updatedAt) {
       var d = new Date(data.updatedAt);
@@ -352,20 +447,30 @@
       );
     }
 
+    var obs = observedWeeklyPct(data);
+    setText(
+      '[data-rtx="observed-weekly"]',
+      obs == null ? '—' : formatPct(obs, 1) + '% / wk'
+    );
+
     renderTeslaCrossCheck(data);
 
-    var slider = document.getElementById('rtxMilesPerDay');
-    if (slider) {
-      var min = Number(slider.min) || 20;
-      var max = Number(slider.max) || 300;
+    var mpdSlider = document.getElementById('rtxMilesPerDay');
+    if (mpdSlider) {
+      var min = Number(mpdSlider.min) || 20;
+      var max = Number(mpdSlider.max) || 300;
       var v = Math.min(max, Math.max(min, state.milesPerDay));
       state.milesPerDay = v;
-      slider.value = String(v);
+      mpdSlider.value = String(v);
     }
 
-    document.querySelectorAll('.rtx-scenario').forEach(function (btn) {
-      btn.classList.toggle('is-active', btn.getAttribute('data-scenario') === state.scenario);
-    });
+    var weeklySlider = document.getElementById('rtxWeeklyGrowth');
+    if (weeklySlider) {
+      var wMin = Number(weeklySlider.min) || 0;
+      var wMax = Number(weeklySlider.max) || 15;
+      state.weeklyGrowthPct = Math.min(wMax, Math.max(wMin, state.weeklyGrowthPct));
+      weeklySlider.value = String(state.weeklyGrowthPct);
+    }
 
     renderMarkets(data.fleet.markets || []);
     renderCash();
@@ -431,6 +536,14 @@
       });
     }
 
+    var weeklySlider = document.getElementById('rtxWeeklyGrowth');
+    if (weeklySlider) {
+      weeklySlider.addEventListener('input', function () {
+        state.weeklyGrowthPct = Number(weeklySlider.value) || 0;
+        renderCash();
+      });
+    }
+
     var reset = document.getElementById('rtxResetMpd');
     if (reset) {
       reset.addEventListener('click', function () {
@@ -443,9 +556,11 @@
     document.querySelectorAll('.rtx-scenario').forEach(function (btn) {
       btn.addEventListener('click', function () {
         state.scenario = btn.getAttribute('data-scenario') || 'base';
-        document.querySelectorAll('.rtx-scenario').forEach(function (b) {
-          b.classList.toggle('is-active', b === btn);
-        });
+        var fromBtn = Number(btn.getAttribute('data-weekly'));
+        state.weeklyGrowthPct = Number.isFinite(fromBtn)
+          ? fromBtn
+          : scenarioWeeklyPct(state.data, state.scenario);
+        if (weeklySlider) weeklySlider.value = String(state.weeklyGrowthPct);
         renderCash();
       });
     });
@@ -466,11 +581,17 @@
           el.removeAttribute('data-counted');
         });
         document.querySelectorAll('.rtx-count[data-rtx="daily-cash"]').forEach(function (el) {
-          el.setAttribute('data-count', String(Math.round((data.cash && data.cash.dailyCash) || 0)));
+          el.setAttribute(
+            'data-count',
+            String(Math.round((data.cash && data.cash.dailyCash) || 0))
+          );
           el.removeAttribute('data-counted');
         });
         document.querySelectorAll('.rtx-count[data-rtx="annual-cash"]').forEach(function (el) {
-          el.setAttribute('data-count', String(Math.round((data.cash && data.cash.annualCash) || 0)));
+          el.setAttribute(
+            'data-count',
+            String(Math.round((data.cash && data.cash.annualCash) || 0))
+          );
           el.removeAttribute('data-counted');
         });
         document.querySelectorAll('.rtx-count[data-rtx="markets"]').forEach(function (el) {
@@ -498,18 +619,21 @@
             },
           },
           miles: { estimatedCumulative: 7000000, teslaOfficialCumulative: 18022972 },
-          history: { texasDmv: [] },
+          history: { texasDmv: [], observedWeeklyGrowth: null },
           projections: {
             defaultScenario: 'base',
+            compounding: 'weekly',
+            observedWeeklyGrowth: null,
             scenarios: {
-              conservative: { monthlyRate: 0.15 },
-              base: { monthlyRate: 0.25 },
-              aggressive: { monthlyRate: 0.4 },
+              conservative: { weeklyRate: 0.032 },
+              base: { weeklyRate: 0.052 },
+              aggressive: { weeklyRate: 0.079 },
             },
           },
         };
         state.crossCheckedMpd = 86.3;
         state.milesPerDay = 86.3;
+        state.weeklyGrowthPct = 5.2;
         renderTeslaCrossCheck(state.data);
         renderCash();
         initRevealAndCounts();
