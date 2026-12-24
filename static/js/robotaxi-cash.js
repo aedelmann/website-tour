@@ -1,6 +1,6 @@
 /**
  * Tesla robotaxi cash — focused 24-month view.
- * Observed WoW fleet growth tapers toward a 1%/wk floor (excess halves each quarter).
+ * Observed WoW fleet growth tapers toward a 1.5%/wk floor (excess halves every 6 months).
  * Revenue = fleet × Tesla-cross-checked mi/day × $2/mile.
  */
 (function () {
@@ -9,8 +9,8 @@
   var USD_PER_MILE = 2;
   var MILESTONE_MONTHS = [6, 12, 18, 24];
   var WEEKS_BY_MONTH = { 6: 26, 12: 52, 18: 78, 24: 104 };
-  var TAPER_HALF_LIFE_WEEKS = 13;
-  var TAPER_GROWTH_FLOOR = 0.01;
+  var TAPER_HALF_LIFE_WEEKS = 26;
+  var TAPER_GROWTH_FLOOR = 0.015;
   var FALLBACK_MPD = 86.3;
   var FALLBACK_FLEET = 3451;
 
@@ -104,7 +104,7 @@
     return Math.min(TAPER_GROWTH_FLOOR, g);
   }
 
-  /** g(w) = gFloor + (g0 - gFloor) * 0.5^(w / 13); w=0 → g0 */
+  /** g(w) = gFloor + (g0 - gFloor) * 0.5^(w / 26); w=0 → g0 */
   function taperedWeeklyRate(g0, week) {
     var g = Number(g0);
     var w = Number(week);
@@ -258,7 +258,7 @@
     );
     setText(
       '[data-rtx="taper-floor"]',
-      floorPct == null ? '1.0' : formatPct(floorPct, 1)
+      floorPct == null ? '1.5' : formatPct(floorPct, 1)
     );
     setText('[data-rtx="mpd-label"]', formatMpd(state.milesPerDay));
     setText('[data-rtx="annual-cash"]', formatInt(c.annualCash));

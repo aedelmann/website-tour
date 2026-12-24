@@ -111,9 +111,9 @@ test('tracked fleet advances additively with future TxDMV updates', () => {
   assert.notStrictEqual(trackedFleetFromTexasDmv(2862), 2117);
 });
 
-test('blob key / schema v4 invalidates prior caches', () => {
+test('blob key / schema v5 invalidates prior caches', () => {
   assert.strictEqual(KEY_SNAPSHOT, 'robotaxi-cash-v3');
-  assert.ok(SCHEMA_VERSION >= 4);
+  assert.ok(SCHEMA_VERSION >= 5);
 });
 
 test('parseTexasDmvHistory extracts Tesla TxDMV points ascending', () => {
@@ -228,25 +228,25 @@ test('monthsToWeeks maps 6/12/18/24 → 26/52/78/104', () => {
   assert.deepStrictEqual(PROJECTION_MONTHS, [6, 12, 18, 24]);
 });
 
-test('growthFloor never inflates below-1% g0 and caps at 1%/wk', () => {
-  assert.strictEqual(TAPER_HALF_LIFE_WEEKS, 13);
-  assert.strictEqual(TAPER_GROWTH_FLOOR, 0.01);
-  assert.strictEqual(growthFloor(0.116616), 0.01);
+test('growthFloor never inflates below-1.5% g0 and caps at 1.5%/wk', () => {
+  assert.strictEqual(TAPER_HALF_LIFE_WEEKS, 26);
+  assert.strictEqual(TAPER_GROWTH_FLOOR, 0.015);
+  assert.strictEqual(growthFloor(0.116616), 0.015);
   assert.strictEqual(growthFloor(0.005), 0.005);
   assert.strictEqual(growthFloor(0), 0);
 });
 
-test('taperedWeeklyRate decays excess growth with 13-week half-life', () => {
+test('taperedWeeklyRate decays excess growth with 26-week half-life', () => {
   const g0 = 0.116616;
   assert.strictEqual(taperedWeeklyRate(g0, 0), 0.116616);
-  // At w=13, excess halves: 0.01 + (0.116616-0.01)/2
-  const at13 = taperedWeeklyRate(g0, 13);
-  assert.ok(Math.abs(at13 - (0.01 + (g0 - 0.01) * 0.5)) < 1e-6);
-  // At w=104, nearly at floor
+  // At w=26, excess halves: 0.015 + (0.116616-0.015)/2
+  const at26 = taperedWeeklyRate(g0, 26);
+  assert.ok(Math.abs(at26 - (0.015 + (g0 - 0.015) * 0.5)) < 1e-6);
+  // At w=104 (4 half-lives), nearly at floor but above 1.5%
   const at104 = taperedWeeklyRate(g0, 104);
-  assert.ok(at104 > 0.01 && at104 < 0.011);
-  assert.ok(at104 < at13);
-  assert.ok(at13 < g0);
+  assert.ok(at104 > 0.015 && at104 < 0.025);
+  assert.ok(at104 < at26);
+  assert.ok(at26 < g0);
 });
 
 test('projectGrowth tapers WoW week-by-week across 6/12/18/24 months', () => {
@@ -283,7 +283,7 @@ test('projectGrowth tapers WoW week-by-week across 6/12/18/24 months', () => {
   assert.ok(milestones[0].weeklyRate < weeklyRate);
   assert.ok(milestones[3].weeklyRate < milestones[0].weeklyRate);
   assert.ok(milestones[0].g0 === weeklyRate || Math.abs(milestones[0].g0 - weeklyRate) < 1e-9);
-  assert.strictEqual(milestones[0].gFloor, 0.01);
+  assert.strictEqual(milestones[0].gFloor, 0.015);
   assert.ok(milestones[0].monthlyRateEquivalent > 0);
 });
 
@@ -392,8 +392,8 @@ test('buildSnapshotFromLive wires Tesla cross-check into cash defaults', () => {
   assert.ok(snap.source.feeds.includes(TESLA_ROBOTAXI_URL));
   assert.strictEqual(snap.projections.compounding, 'weekly_tapered');
   assert.strictEqual(snap.projections.defaultScenario, 'observed');
-  assert.strictEqual(snap.projections.taper.halfLifeWeeks, 13);
-  assert.strictEqual(snap.projections.taper.growthFloor, 0.01);
+  assert.strictEqual(snap.projections.taper.halfLifeWeeks, 26);
+  assert.strictEqual(snap.projections.taper.growthFloor, 0.015);
   assert.strictEqual(snap.projections.scenarios.base.milestones[0].months, 6);
   assert.strictEqual(snap.projections.scenarios.base.milestones[0].weeks, 26);
   assert.strictEqual(snap.projections.scenarios.base.milestones.length, 4);
@@ -446,7 +446,7 @@ test('buildSnapshotFromLive grows tracked with a newer TxDMV point', () => {
 
 test('live seed snapshot file matches Tesla cross-check invariants', () => {
   const seeded = require('../static/data/robotaxi-cash.json');
-  assert.ok(Number(seeded.schemaVersion) >= 4);
+  assert.ok(Number(seeded.schemaVersion) >= 5);
   assert.strictEqual(seeded.fleet.tracked, 3451);
   assert.strictEqual(seeded.fleet.texasDmv, 2862);
   assert.strictEqual(seeded.teslaOfficial.cumulativeMiles, 18022972);
